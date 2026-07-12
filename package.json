@@ -1,0 +1,85 @@
+{
+  "name": "ssh-stats-monitor",
+  "displayName": "SSH Stats Monitor",
+  "description": "Live ping, jitter, packet loss and up/down speed for your Remote-SSH session, in the status bar.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "private": true,
+  "license": "MIT",
+  "author": "Nick Chernuha",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "ssh",
+    "remote",
+    "network",
+    "latency",
+    "status bar"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "sshStats.showDetails",
+        "title": "SSH Stats: Show Connection Details"
+      }
+    ],
+    "configuration": {
+      "title": "SSH Stats Monitor",
+      "properties": {
+        "sshStats.pollIntervalMs": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 250,
+          "description": "How often to sample the SSH socket, in milliseconds."
+        },
+        "sshStats.rttWarnMs": {
+          "type": "number",
+          "default": 80,
+          "description": "Round-trip time above this (ms) colours the status bar as a warning."
+        },
+        "sshStats.rttCritMs": {
+          "type": "number",
+          "default": 200,
+          "description": "Round-trip time above this (ms) colours the status bar as an error."
+        },
+        "sshStats.lossWarnPct": {
+          "type": "number",
+          "default": 0.5,
+          "description": "Retransmission rate above this (%) colours the status bar as a warning."
+        },
+        "sshStats.lossCritPct": {
+          "type": "number",
+          "default": 2,
+          "description": "Retransmission rate above this (%) colours the status bar as an error."
+        },
+        "sshStats.showSpeed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show up/down throughput of the SSH tunnel in the status bar."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "npm run compile && powershell -ExecutionPolicy Bypass -File scripts/package.ps1",
+    "deploy": "npm run package && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@types/vscode": "^1.75.0",
+    "typescript": "^5.4.0"
+  }
+}

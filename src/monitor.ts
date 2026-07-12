@@ -1,0 +1,150 @@
+import {
+  SocketSample,
+  readEstablishedSshSockets,
+  selectSessionSocket,
+  sessionIdentityFromEnv,
+  socketKey,
+} from "./socketStats";
+
+export interface Reading {
+  /** Throughput of the tunnel, bytes per second, measured over the last interval. */
+  downBps: number;
+  upBps: number;
+  /** Undefined on the first tick after (re)connect, when there is no baseline yet. */
+  hasRates: boolean;
+
+  rttMs?: number;
+  jitterMs?: number;
+  minRttMs?: number;
+
+  /** Retransmission rate over the last interval, percent. */
+  lossPct?: number;
+  /** Retransmission rate over the life of the connection, percent. */
+  lifetimeLossPct?: number;
+
+  cwnd?: number;
+  rtoMs?: number;
+  backoff?: number;
+
+  totalDownBytes: number;
+  totalUpBytes: number;
+
+  /** False when we had to guess which socket is ours. */
+  exact: boolean;
+  peer: string;
+}
+
+interface Baseline {
+  key: string;
+  atMs: number;
+  bytesSent: number;
+  bytesReceived: number;
+  bytesRetrans: number;
+}
+
+export type MonitorState =
+  | { kind: "reading"; reading: Reading }
+  | { kind: "no-socket" }
+  | { kind: "error"; message: string };
+
+/**
+ * `ss` counters are cumulative per socket, so throughput is a delta between polls.
+ * A new socket key means the tunnel was re-established — drop the baseline rather
+ * than reporting a nonsense spike from counters that restarted at zero.
+ */
+export class SshMonitor {
+  private baseline?: Baseline;
+
+  async poll(nowMs: number): Promise<MonitorState> {
+    let sockets: SocketSample[];
+    try {
+      sockets = await readEstablishedSshSockets();
+    } catch (e) {
+      return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+    }
+
+    const picked = selectSessionSocket(sockets, sessionIdentityFromEnv());
+    if (!picked) {
+      this.baseline = undefined;
+      return { kind: "no-socket" };
+    }
+
+    const s = picked.socket;
+    const key = socketKey(s);
+    const prev = this.baseline;
+
+    const reading: Reading = {
+      downBps: 0,
+      upBps: 0,
+      hasRates: false,
+      rttMs: s.rttMs,
+      jitterMs: s.rttVarMs,
+      minRttMs: s.minRttMs,
+      cwnd: s.cwnd,
+      rtoMs: s.rtoMs,
+      backoff: s.backoff,
+      totalDownBytes: s.bytesSent,
+      totalUpBytes: s.bytesReceived,
+      lifetimeLossPct: s.bytesSent > 0 ? (s.bytesRetrans / s.bytesSent) * 100 : undefined,
+      exact: picked.exact,
+      peer: `${s.peerAddr}:${s.peerPort}`,
+    };
+
+    if (prev && prev.key === key && nowMs > prev.atMs) {
+      const secs = (nowMs - prev.atMs) / 1000;
+      const dDown = s.bytesSent - prev.bytesSent;
+      const dUp = s.bytesReceived - prev.bytesReceived;
+      const dRetrans = s.bytesRetrans - prev.bytesRetrans;
+
+      // Counters only ever climb; a negative delta means they were reset under us.
+      if (dDown >= 0 && dUp >= 0) {
+        reading.downBps = dDown / secs;
+        reading.upBps = dUp / secs;
+        reading.hasRates = true;
+        if (dDown > 0 && dRetrans >= 0) {
+          reading.lossPct = (dRetrans / dDown) * 100;
+        }
+      }
+    }
+
+    this.baseline = {
+      key,
+      atMs: nowMs,
+      bytesSent: s.bytesSent,
+      bytesReceived: s.bytesReceived,
+      bytesRetrans: s.bytesRetrans,
+    };
+
+    return { kind: "reading", reading };
+  }
+}
+
+/**
+ * Link speeds are quoted in bits, and in decimal multiples — 1 Mbps is 1,000,000 bits,
+ * not 1,048,576. Byte totals elsewhere stay binary, which is the usual split.
+ */
+export function formatBitrate(bytesPerSec: number): string {
+  const bits = bytesPerSec * 8;
+  if (bits < 1000) {
+    return `${Math.round(bits)}bps`;
+  }
+  const units = ["Kbps", "Mbps", "Gbps"];
+  let v = bits / 1000;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  return `${v >= 100 ? Math.round(v) : v.toFixed(1)}${units[i]}`;
+}
+
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
