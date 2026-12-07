@@ -23,7 +23,7 @@
     "@types/node": "^18.19.0",
     "@types/vscode": "^1.75.0",
     "constructs": "^10.0.0",
-    "projen": "0.105.24",
+    "projen": "0.105.15",
     "typescript": "^5.4.0"
   },
   "keywords": [

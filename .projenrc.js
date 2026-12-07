@@ -5,7 +5,7 @@ const project = new javascript.NodeProject({
   name: "ssh-stats-monitor",
   defaultReleaseBranch: "main",
   packageManager: javascript.NodePackageManager.NPM,
-  projenVersion: "0.105.24",
+  projenVersion: "0.105.15",
   devDeps: ["@types/node@^18.19.0", "@types/vscode@^1.75.0", "typescript@^5.4.0"],
   licensed: false,
   release: false,
