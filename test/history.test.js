@@ -180,3 +180,63 @@ test("clear removes retained files and resets the in-memory view", async () => {
   await Promise.all([store.dispose(), recovered.dispose()]);
   await rm(directory, { recursive: true, force: true });
 });
+
+test("clear during a flush does not restore deleted records", async () => {
+  const { directory, store } = await temporaryStore();
+  await store.initialize();
+  store.record(sampleFromReading(reading(randomUUID()), Date.now() - 1000));
+  const flushing = store.flush();
+  await store.clear();
+  await flushing;
+  assert.deepEqual(store.getEvents(), []);
+  const recovered = new HistoryStore(directory, 24, 100000);
+  await recovered.initialize();
+  assert.deepEqual(recovered.getEvents(), []);
+  await Promise.all([store.dispose(), recovered.dispose()]);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("clear prevents another window from writing buffered pre-clear events", async () => {
+  const { directory, store } = await temporaryStore();
+  const other = new HistoryStore(directory, 24, 100000);
+  await Promise.all([store.initialize(), other.initialize()]);
+  other.record(sampleFromReading(reading(randomUUID()), Date.now() - 1000));
+  await store.clear();
+  await other.flush();
+  assert.deepEqual(other.getEvents(), []);
+  const recovered = new HistoryStore(directory, 24, 100000);
+  await recovered.initialize();
+  assert.deepEqual(recovered.getEvents(), []);
+  await Promise.all([store.dispose(), other.dispose(), recovered.dispose()]);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("repairs an interrupted tail before appending new samples", async () => {
+  const { directory, store } = await temporaryStore();
+  const sessionId = randomUUID();
+  await store.initialize();
+  store.record(sampleFromReading(reading(sessionId), Date.now() - 1000));
+  await store.flush();
+  const file = path.join(directory, `${sessionId}.jsonl`);
+  await writeFile(file, `${await readFile(file, "utf8")}{truncated`, "utf8");
+  store.record(sampleFromReading(reading(sessionId), Date.now()));
+  await store.flush();
+  assert.equal(store.getEvents().length, 2);
+  await store.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("keeps samples recorded while a batch is being flushed", async () => {
+  const { directory, store } = await temporaryStore();
+  await store.initialize();
+  const sessionId = randomUUID();
+  store.record(sampleFromReading(reading(sessionId), Date.now() - 1000));
+  const flushing = store.flush();
+  store.record(sampleFromReading(reading(sessionId), Date.now()));
+  await flushing;
+  assert.equal(store.getEvents().length, 2);
+  await store.flush();
+  assert.equal(store.getEvents().length, 2);
+  await store.dispose();
+  await rm(directory, { recursive: true, force: true });
+});

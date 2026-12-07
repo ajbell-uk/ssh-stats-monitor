@@ -21,8 +21,8 @@ export interface HistorySample {
   upBps?: number;
   intervalRetransmissionPct?: number;
   retransmissionPct?: number;
-  totalDownBytes: number;
-  totalUpBytes: number;
+  totalDownBytes?: number;
+  totalUpBytes?: number;
   cwnd?: number;
   rtoMs?: number;
   backoff?: number;
@@ -53,16 +53,16 @@ export function sampleFromReading(reading: Reading, timestamp: number): HistoryS
     sessionId: reading.sessionId,
     segmentId: reading.sessionId,
     exact: reading.exact,
-    totalDownBytes: reading.totalDownBytes,
-    totalUpBytes: reading.totalUpBytes,
   };
+  assignIfDefined(sample, "totalDownBytes", reading.totalDownBytes);
+  assignIfDefined(sample, "totalUpBytes", reading.totalUpBytes);
   assignIfDefined(sample, "intervalMs", reading.intervalMs);
   assignIfDefined(sample, "rttMs", reading.rttMs);
   assignIfDefined(sample, "jitterMs", reading.jitterMs);
   assignIfDefined(sample, "minRttMs", reading.minRttMs);
   if (reading.hasRates) {
-    sample.downBps = reading.downBps;
-    sample.upBps = reading.upBps;
+    assignIfDefined(sample, "downBps", reading.downBps);
+    assignIfDefined(sample, "upBps", reading.upBps);
   }
   if (reading.counterReset) {
     sample.counterReset = true;
@@ -185,16 +185,17 @@ export class HistoryStore {
   }
 
   async clear(): Promise<void> {
-    const recordsToClear = new Set(this.events);
+    const cutoff = Date.now();
     this.clearing = true;
     try {
       await this.flushInFlight;
       await this.withLock(async () => {
+        await fs.writeFile(path.join(this.directory, ".history-cleared"), String(cutoff), "utf8");
         const files = await this.sessionFiles();
         await Promise.all(files.map((file) => fs.unlink(path.join(this.directory, file))));
       });
-      this.events = this.events.filter((event) => !recordsToClear.has(event));
-      this.pending = this.events.slice();
+      this.events = this.events.filter((event) => event.timestamp > cutoff);
+      this.pending = this.pending.filter((event) => event.timestamp > cutoff);
       this.storageError = undefined;
     } finally {
       this.clearing = false;
@@ -221,10 +222,15 @@ export class HistoryStore {
   }
 
   private async flushBatch(): Promise<void> {
-    const batch = this.pending;
+    let batch = this.pending;
     this.pending = [];
     try {
       await this.withLock(async () => {
+        const clearedAt = await this.clearedAt();
+        const existing = await this.readAllFiles();
+        const existingIds = new Set(existing.map((event) => event.eventId));
+        batch = batch.filter((event) => event.timestamp > clearedAt && !existingIds.has(event.eventId));
+        this.pending = this.pending.filter((event) => event.timestamp > clearedAt);
         const bySession = new Map<string, HistoryEvent[]>();
         for (const event of batch) {
           const records = bySession.get(event.sessionId) ?? [];
@@ -242,7 +248,9 @@ export class HistoryStore {
         if (this.shouldPrune(this.events)) {
           await this.pruneLocked();
         }
+        this.mergePending();
         this.storageError = undefined;
+        this.onPruned(this.getEvents());
       });
     } catch (error) {
       const restored = batch.concat(this.pending);
@@ -273,7 +281,24 @@ export class HistoryStore {
       if (this.shouldPrune(this.events)) {
         await this.pruneLocked();
       }
+      this.mergePending();
     });
+  }
+
+  private mergePending(): void {
+    const events = new Map(this.events.map((event) => [event.eventId, event]));
+    for (const event of this.pending) events.set(event.eventId, event);
+    this.events = [...events.values()].sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  private async clearedAt(): Promise<number> {
+    try {
+      const value = Number(await fs.readFile(path.join(this.directory, ".history-cleared"), "utf8"));
+      return Number.isFinite(value) ? value : 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+      throw error;
+    }
   }
 
   private async pruneLocked(): Promise<void> {
@@ -462,13 +487,9 @@ function isHistoryEvent(value: unknown): value is HistoryEvent {
     return false;
   }
   return (
-    typeof sample.totalDownBytes === "number" &&
-    Number.isFinite(sample.totalDownBytes) &&
-    sample.totalDownBytes >= 0 &&
-    typeof sample.totalUpBytes === "number" &&
-    Number.isFinite(sample.totalUpBytes) &&
-    sample.totalUpBytes >= 0 &&
     [
+      sample.totalDownBytes,
+      sample.totalUpBytes,
       sample.intervalMs,
       sample.rttMs,
       sample.jitterMs,

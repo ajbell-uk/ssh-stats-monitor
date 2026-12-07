@@ -25,8 +25,8 @@ test("parses IPv4 and IPv6 sockets and their TCP details", () => {
   assert.equal(sockets.length, 2);
   assert.equal(sockets[1].peerAddr, "2001:db8::2");
   assert.equal(sockets[1].peerPort, 1234);
-  assert.equal(sockets[1].bytesReceived, 0);
-  assert.equal(sockets[1].bytesRetrans, 0);
+  assert.equal(sockets[1].bytesReceived, undefined);
+  assert.equal(sockets[1].bytesRetrans, undefined);
   assert.equal(sockets[1].minRttMs, undefined);
   assert.equal(socketKey(sockets[0]), "192.0.2.10:22|198.51.100.4:54321");
 });

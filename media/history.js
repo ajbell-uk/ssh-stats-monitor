@@ -166,6 +166,7 @@
       if (missing.length) {
         chosen.add(missing[0]);
         chosen.add(missing[missing.length - 1]);
+        continue;
       }
       if (!bucket.length) continue;
       chosen.add(bucket[0]);
@@ -179,6 +180,7 @@
   function renderSummary(samples) {
     const metrics = [
       ["RTT", "rttMs", " ms"],
+      ["Jitter", "jitterMs", " ms"],
       ["Download", "downBps", " B/s"],
       ["Upload", "upBps", " B/s"],
       ["Retransmission", "retransmissionPct", "%"],
