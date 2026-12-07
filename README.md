@@ -1,12 +1,12 @@
 # SSH Stats Monitor
 
-Live ping, jitter, packet loss and up/down throughput for your **Remote-SSH session**, in the VS Code status bar.
+Live RTT, jitter, retransmission and up/down throughput for your **Remote-SSH session**, in the VS Code status bar.
 
 ```
 ◍ 137ms  ↓9.4Mbps  ↑240Kbps
 ```
 
-Hover for jitter, best-ever RTT, session loss, congestion window and retransmit timeout. Click for a full dump in the **SSH Stats** output channel. The item turns yellow, then red, as the link degrades.
+Hover for jitter, best-ever RTT, session retransmission rate, congestion window and retransmit timeout. Click for a full dump in the **SSH Stats** output channel. Run **SSH Stats: Show History** from the Command Palette to review retained samples. The item turns yellow, then red, as the link degrades.
 
 ## What it measures
 
@@ -18,7 +18,7 @@ The extension runs on the *remote* host (`"extensionKind": ["workspace"]`) and r
 |---|---|
 | Ping (RTT) | `rtt` — the kernel's smoothed round-trip time |
 | Jitter | `rttvar` — RTT variance |
-| Packet loss | `bytes_retrans` / `bytes_sent` |
+| Retransmission % | `bytes_retrans` / `bytes_sent` — retransmitted bytes divided by bytes sent, not true packet loss |
 | Down / Up | delta of `bytes_sent` / `bytes_received` between polls |
 | Congestion window, RTO, backoff | `cwnd`, `rto`, `backoff` |
 
@@ -38,9 +38,9 @@ If `SSH_CONNECTION` is absent it falls back to the busiest established SSH socke
 
 ## Status bar colours
 
-- **Normal** — RTT and loss below the warning thresholds.
-- **Yellow** — RTT ≥ `rttWarnMs` (default 80 ms) or loss ≥ `lossWarnPct` (default 0.5%).
-- **Red** — RTT ≥ `rttCritMs` (default 200 ms), loss ≥ `lossCritPct` (default 2%), or the retransmit timer has backed off at all.
+- **Normal** — RTT and retransmission rate below the warning thresholds.
+- **Yellow** — RTT ≥ `rttWarnMs` (default 80 ms) or retransmission rate ≥ `lossWarnPct` (default 0.5%).
+- **Red** — RTT ≥ `rttCritMs` (default 200 ms), retransmission rate ≥ `lossCritPct` (default 2%), or the retransmit timer has backed off at all.
 
 `backoff` is critical on its own: it means the kernel has hit repeated timeouts and is now waiting seconds-to-minutes between retries. The averaged RTT can still look unremarkable while this is happening.
 
@@ -51,9 +51,22 @@ If `SSH_CONNECTION` is absent it falls back to the busiest established SSH socke
 | `sshStats.pollIntervalMs` | `1000` | Sample interval |
 | `sshStats.rttWarnMs` | `80` | Yellow above this RTT |
 | `sshStats.rttCritMs` | `200` | Red above this RTT |
-| `sshStats.lossWarnPct` | `0.5` | Yellow above this loss |
-| `sshStats.lossCritPct` | `2` | Red above this loss |
+| `sshStats.lossWarnPct` | `0.5` | Yellow above this retransmission rate |
+| `sshStats.lossCritPct` | `2` | Red above this retransmission rate |
 | `sshStats.showSpeed` | `true` | Show up/down in the status bar |
+| `sshStats.history.enabled` | `true` | Record metrics locally and enable the history panel |
+| `sshStats.history.retentionHours` | `24` | Retain history up to this age |
+| `sshStats.history.maxSamples` | `100000` | Maximum retained metric samples |
+
+## History storage
+
+History is written on the **remote host** under the extension's VS Code `globalStorageUri`, outside the workspace. It stores metric samples and opaque, randomly generated session IDs only; peer addresses, credentials, workspace content and raw `ss` output are not persisted. Writes are batched into per-session JSON Lines files and recover safely if the final write is interrupted.
+
+The history panel plots RTT/jitter, download/upload throughput and **retransmission %** (retransmitted bytes divided by bytes sent, not true packet loss). It includes retained-range summaries, estimated-socket markers, and visible gaps for polling errors or missing sockets. The first sample after connecting has no throughput rates until the next sample. Counter resets leave affected rates and retransmission readings missing rather than creating spikes or bridging the chart.
+
+History is pruned to both `sshStats.history.retentionHours` and `sshStats.history.maxSamples`. At the default 1-second poll interval, 100,000 samples is more than 24 hours; faster polling reaches the sample cap sooner and shortens the effective history. Set `sshStats.history.enabled` to `false` to stop recording and disable the panel. Use **Clear History** in the panel to remove persisted data; it asks for confirmation first.
+
+Storage failures are reported in the **SSH Stats** output channel and do not stop live monitoring. Multiple Remote-SSH windows store separate per-session files under the same remote extension storage location.
 
 ## Requirements
 
@@ -91,7 +104,7 @@ Several extensions cover *part* of this, and may be all you need:
 
 VS Code's built-in remote indicator also measures latency and warns when it is very high.
 
-What none of them do is report **latency, jitter, loss and throughput for the SSH connection itself**, which is the thing that actually degrades when a Remote-SSH session gets sluggish.
+What none of them do is report **latency, jitter, retransmission and throughput for the SSH connection itself**, which is the thing that actually degrades when a Remote-SSH session gets sluggish.
 
 ## Layout
 
@@ -99,7 +112,10 @@ What none of them do is report **latency, jitter, loss and throughput for the SS
 |---|---|
 | [`src/socketStats.ts`](src/socketStats.ts) | Runs and parses `ss -tin`; picks the session's socket |
 | [`src/monitor.ts`](src/monitor.ts) | Counter deltas → rates; formatting |
-| [`src/extension.ts`](src/extension.ts) | Status bar item, colours, tooltip, output channel |
+| [`src/history.ts`](src/history.ts) | Batches, recovers and prunes local metric history |
+| [`src/historyPanel.ts`](src/historyPanel.ts) | Secure history webview panel |
+| [`media/history.js`](media/history.js), [`media/history.css`](media/history.css) | Local charts and VS Code theme styling |
+| [`src/extension.ts`](src/extension.ts) | Polling, status bar item, history recording, commands |
 
 Counters are cumulative per socket, so throughput is a delta between polls. A new socket key means the tunnel was re-established, and the baseline is dropped rather than reporting a spike from counters that restarted at zero.
 

@@ -1,0 +1,342 @@
+:root {
+  --surface: var(--vscode-editor-background);
+  --surface-raised: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --text: var(--vscode-foreground);
+  --muted: var(--vscode-descriptionForeground);
+  --border: var(--vscode-panel-border);
+  --accent: var(--vscode-focusBorder);
+  --rtt: var(--vscode-charts-blue, #3794ff);
+  --jitter: var(--vscode-charts-purple, #b180d7);
+  --down: var(--vscode-charts-green, #89d185);
+  --up: var(--vscode-charts-yellow, #cca700);
+  --retrans: var(--vscode-charts-red, #f14c4c);
+}
+
+body.vscode-light {
+  color-scheme: light;
+}
+
+body.vscode-dark,
+body.vscode-high-contrast {
+  color-scheme: dark;
+}
+
+body.vscode-high-contrast-light {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 28px clamp(16px, 4vw, 48px) 40px;
+  color: var(--text);
+  background: var(--surface);
+  font: 13px/1.5 var(--vscode-font-family);
+}
+
+main {
+  width: min(100%, 1120px);
+  margin: 0 auto;
+}
+
+header {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  margin-bottom: 4px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.lede,
+.footnote {
+  margin-bottom: 0;
+  color: var(--muted);
+}
+
+.controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 20px 0;
+}
+
+label {
+  display: grid;
+  gap: 5px;
+  min-width: 190px;
+  color: var(--muted);
+}
+
+select,
+button {
+  min-height: 30px;
+  padding: 4px 9px;
+  color: var(--vscode-dropdown-foreground, var(--text));
+  background: var(--vscode-dropdown-background, var(--surface-raised));
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  border-radius: 2px;
+  font: inherit;
+}
+
+select:focus,
+button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+button.secondary {
+  margin-left: auto;
+}
+
+#notice {
+  min-height: 20px;
+  margin: 0 0 8px;
+  color: var(--vscode-editorWarning-foreground, var(--muted));
+}
+
+.empty {
+  padding: 48px 16px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+
+.empty h2 {
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+
+.empty p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.chart-section,
+.summary {
+  padding: 18px 0 12px;
+  border-top: 1px solid var(--border);
+}
+
+.chart-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.chart-heading h2,
+.summary h2 {
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.chart-heading span,
+.axis {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.legend {
+  display: flex;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.legend span::before {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.rtt {
+  color: var(--rtt);
+}
+
+.jitter {
+  color: var(--jitter);
+}
+
+.down {
+  color: var(--down);
+}
+
+.up {
+  color: var(--up);
+}
+
+.retrans {
+  color: var(--retrans);
+}
+
+svg {
+  display: block;
+  width: 100%;
+  height: 220px;
+  overflow: visible;
+}
+
+.grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  opacity: 0.65;
+}
+
+.series {
+  fill: none;
+  stroke-width: 1.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.series.rtt {
+  stroke: var(--rtt);
+}
+
+.series.jitter {
+  stroke: var(--jitter);
+}
+
+.series.down {
+  stroke: var(--down);
+}
+
+.series.up {
+  stroke: var(--up);
+}
+
+.series.retrans {
+  stroke: var(--retrans);
+}
+
+.gap-mark {
+  stroke: var(--vscode-editorWarning-foreground, var(--muted));
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+  opacity: 0.8;
+}
+
+.estimated {
+  fill: var(--surface);
+  stroke-width: 1.5;
+}
+
+.datapoint {
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+
+.datapoint.rtt {
+  fill: var(--rtt);
+}
+
+.datapoint.jitter {
+  fill: var(--jitter);
+}
+
+.datapoint.down {
+  fill: var(--down);
+}
+
+.datapoint.up {
+  fill: var(--up);
+}
+
+.datapoint.retrans {
+  fill: var(--retrans);
+}
+
+.estimated.rtt {
+  stroke: var(--rtt);
+}
+
+.estimated.jitter {
+  stroke: var(--jitter);
+}
+
+.estimated.down {
+  stroke: var(--down);
+}
+
+.estimated.up {
+  stroke: var(--up);
+}
+
+.estimated.retrans {
+  stroke: var(--retrans);
+}
+
+.summary table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary th,
+.summary td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.summary th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.summary th:first-child,
+.summary td:first-child {
+  text-align: left;
+}
+
+.footnote {
+  margin-top: 12px;
+  font-size: 11px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 600px) {
+  body {
+    padding: 20px 14px 28px;
+  }
+
+  button.secondary {
+    margin-left: 0;
+  }
+
+  .summary {
+    overflow-x: auto;
+  }
+
+  .summary table {
+    min-width: 540px;
+  }
+}
