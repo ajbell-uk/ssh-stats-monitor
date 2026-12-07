@@ -98,6 +98,23 @@ test("reports storage initialization failures without swallowing them", async ()
   await assert.rejects(store.initialize());
   assert.equal(errors.length, 1);
   assert.ok(errors[0].length > 0);
+  await store.dispose();
+  await rm(parent, { recursive: true, force: true });
+});
+
+test("retries initialization after a temporary storage failure", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "ssh-stats-history-retry-"));
+  const directory = path.join(parent, "history");
+  await writeFile(directory, "not a directory");
+  const store = new HistoryStore(directory, 24, 100000);
+  await assert.rejects(store.initialize());
+  store.record(sampleFromReading(reading(randomUUID()), Date.now()));
+  await rm(directory);
+  await new Promise((resolve) => setTimeout(resolve, 3200));
+  assert.equal(store.isInitialized(), true);
+  await store.flush();
+  assert.equal(store.getEvents().length, 1);
+  await store.dispose();
   await rm(parent, { recursive: true, force: true });
 });
 
@@ -237,6 +254,20 @@ test("keeps samples recorded while a batch is being flushed", async () => {
   assert.equal(store.getEvents().length, 2);
   await store.flush();
   assert.equal(store.getEvents().length, 2);
+  await store.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("bounds retained gap events even when no samples are recorded", async () => {
+  const { directory, store } = await temporaryStore({ maxSamples: 2 });
+  const sessionId = randomUUID();
+  await store.initialize();
+  for (let i = 0; i < 10; i++) {
+    store.record({ kind: "gap", eventId: randomUUID(), timestamp: Date.now() + i,
+      sessionId, segmentId: sessionId, reason: "error" });
+  }
+  await store.flush();
+  assert.equal(store.getEvents().length, 4);
   await store.dispose();
   await rm(directory, { recursive: true, force: true });
 });

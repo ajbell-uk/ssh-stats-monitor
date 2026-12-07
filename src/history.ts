@@ -98,6 +98,7 @@ export class HistoryStore {
   private maxSamples: number;
   private clearing = false;
   private flushInFlight?: Promise<void>;
+  private initializeInFlight?: Promise<void>;
 
   constructor(
     private readonly directory: string,
@@ -111,6 +112,28 @@ export class HistoryStore {
   }
 
   async initialize(): Promise<void> {
+    if (this.disposed || this.initialized) return;
+    if (this.initializeInFlight) return this.initializeInFlight;
+    if (!this.timer) {
+      this.timer = setInterval(() => {
+        if (this.initialized) {
+          void this.flush();
+        } else {
+          void this.initialize().catch(() => undefined);
+        }
+      }, FLUSH_INTERVAL_MS);
+      this.timer.unref();
+    }
+    const operation = this.initializeOnce();
+    this.initializeInFlight = operation;
+    try {
+      await operation;
+    } finally {
+      this.initializeInFlight = undefined;
+    }
+  }
+
+  private async initializeOnce(): Promise<void> {
     try {
       await fs.mkdir(this.directory, { recursive: true });
       await this.prune();
@@ -125,10 +148,6 @@ export class HistoryStore {
       this.initialized = true;
       this.storageError = undefined;
       this.onPruned(this.getEvents());
-      this.timer = setInterval(() => {
-        void this.flush();
-      }, FLUSH_INTERVAL_MS);
-      this.timer.unref();
     } catch (error) {
       this.reportError(error);
       throw error;
@@ -271,7 +290,9 @@ export class HistoryStore {
     if (this.timer) {
       clearInterval(this.timer);
     }
+    await this.initializeInFlight?.catch(() => undefined);
     await this.flush();
+    if (this.pending.length && !this.storageError) await this.flush();
     this.disposed = true;
   }
 
@@ -332,10 +353,6 @@ export class HistoryStore {
     const recent = events.filter((event) => event.timestamp >= cutoff);
     const sampleCount = recent.reduce((count, event) => count + (event.kind === "sample" ? 1 : 0), 0);
     const excess = Math.max(0, sampleCount - Math.max(1, Math.floor(this.maxSamples)));
-    if (excess === 0) {
-      return recent;
-    }
-
     let remaining = excess;
     const retained: HistoryEvent[] = [];
     for (const event of recent) {
@@ -346,12 +363,16 @@ export class HistoryStore {
       }
     }
     const firstSample = retained.find((event) => event.kind === "sample");
-    return firstSample ? retained.filter((event) => event.timestamp >= firstSample.timestamp) : retained;
+    const fromFirstSample = excess > 0 && firstSample
+      ? retained.filter((event) => event.timestamp >= firstSample.timestamp)
+      : retained;
+    return fromFirstSample.slice(-Math.max(2, Math.floor(this.maxSamples) * 2));
   }
 
   private shouldPrune(events: HistoryEvent[]): boolean {
     const cutoff = Date.now() - Math.max(1, this.retentionHours) * 60 * 60 * 1000;
     let samples = 0;
+    if (events.length > Math.max(2, Math.floor(this.maxSamples) * 2)) return true;
     for (const event of events) {
       if (event.timestamp < cutoff) {
         return true;
@@ -425,8 +446,20 @@ export class HistoryStore {
         try {
           const stat = await fs.stat(lockPath);
           if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-            await fs.unlink(lockPath);
-            continue;
+            const pid = Number(await fs.readFile(lockPath, "utf8"));
+            let alive = Number.isInteger(pid) && pid > 0;
+            if (alive) {
+              try {
+                process.kill(pid, 0);
+              } catch (pidError) {
+                if ((pidError as NodeJS.ErrnoException).code === "ESRCH") alive = false;
+              }
+            }
+            if (!alive) {
+              const current = await fs.stat(lockPath);
+              if (current.ino === stat.ino) await fs.unlink(lockPath);
+              continue;
+            }
           }
         } catch (statError) {
           if ((statError as NodeJS.ErrnoException).code === "ENOENT") {
@@ -441,14 +474,18 @@ export class HistoryStore {
       }
     }
     try {
+      await handle.writeFile(String(process.pid), "utf8");
       return await action();
     } finally {
+      const owned = await handle.stat();
       await handle.close();
-      await fs.unlink(lockPath).catch((error: unknown) => {
+      const current = await fs.stat(lockPath).catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
           throw error;
         }
+        return undefined;
       });
+      if (current && current.ino === owned.ino) await fs.unlink(lockPath);
     }
   }
 
