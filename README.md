@@ -65,7 +65,7 @@ If `SSH_CONNECTION` is absent it falls back to the busiest established SSH socke
 Not on the Marketplace. Build the `.vsix` and install it **on the remote host**:
 
 ```sh
-npm install
+npm ci
 npm run deploy                       # compile → package → install on the remote
 npm run deploy -- -RemoteHost myhost # non-default host
 ```
@@ -78,7 +78,19 @@ Then run **Developer: Reload Window** in the Remote-SSH window.
 
 `code --remote ssh-remote+<host> --install-extension` reports success but installs into your **local** extension directory, which does nothing for a workspace-kind extension. The remote's own `code-server` CLI is what writes to `~/.vscode-server/extensions` — that is what [`scripts/deploy.ps1`](scripts/deploy.ps1) drives.
 
-`vsce` needs Node ≥ 18 (via `undici`). A `.vsix` is only an OPC zip, so [`scripts/package.ps1`](scripts/package.ps1) assembles one directly and works on older Node. It writes zip entries with explicit forward slashes; .NET Framework's `ZipFile.CreateFromDirectory` emits backslashes, which VS Code cannot read.
+The existing [`scripts/package.ps1`](scripts/package.ps1) assembles the `.vsix` directly as an OPC zip. It writes zip entries with explicit forward slashes; .NET Framework's `ZipFile.CreateFromDirectory` emits backslashes, which VS Code cannot read.
+
+## Development
+
+Use Node.js 24 or newer and npm. The existing package and deploy commands also require Windows PowerShell; deploy requires SSH access to the remote host.
+
+```sh
+npm ci
+npm test       # compile and run unit tests
+npm run build  # synthesize project files, compile and run tests
+```
+
+Edit `.projenrc.js`, then run `npx projen` to regenerate the managed project files and lockfile. CI checks that generated files are up to date. GitHub Actions also builds a downloadable VSIX artifact on pushes, pull requests and manual runs; it does not publish the extension.
 
 ## Prior art
 
