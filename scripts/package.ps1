@@ -1,6 +1,5 @@
 # Builds the .vsix without vsce.
 #
-# vsce pulls in undici, which needs Node >= 18; this repo is built on Node 16.
 # A .vsix is just an OPC zip, so we assemble it directly. Note that .NET Framework's
 # ZipFile.CreateFromDirectory writes backslash entry names, which VS Code will not
 # read — the entries below are written with explicit forward slashes.
