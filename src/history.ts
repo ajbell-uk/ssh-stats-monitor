@@ -210,11 +210,11 @@ export class HistoryStore {
       await this.flushInFlight;
       await this.withLock(async () => {
         await fs.writeFile(path.join(this.directory, ".history-cleared"), String(cutoff), "utf8");
-        const files = await this.sessionFiles();
-        await Promise.all(files.map((file) => fs.unlink(path.join(this.directory, file))));
+        this.events = (await this.readAllFiles()).filter((event) => event.timestamp > cutoff);
+        await this.writeRetained(this.events);
+        this.pending = this.pending.filter((event) => event.timestamp > cutoff);
+        this.mergePending();
       });
-      this.events = this.events.filter((event) => event.timestamp > cutoff);
-      this.pending = this.pending.filter((event) => event.timestamp > cutoff);
       this.storageError = undefined;
     } finally {
       this.clearing = false;
@@ -264,12 +264,13 @@ export class HistoryStore {
           );
         }
         this.events = await this.readAllFiles();
-        if (this.shouldPrune(this.events)) {
+        const pruned = this.shouldPrune(this.events);
+        if (pruned) {
           await this.pruneLocked();
         }
         this.mergePending();
         this.storageError = undefined;
-        this.onPruned(this.getEvents());
+        if (pruned) this.onPruned(this.getEvents());
       });
     } catch (error) {
       const restored = batch.concat(this.pending);
@@ -299,10 +300,12 @@ export class HistoryStore {
   private async prune(): Promise<void> {
     await this.withLock(async () => {
       this.events = await this.readAllFiles();
-      if (this.shouldPrune(this.events)) {
+      const pruned = this.shouldPrune(this.events);
+      if (pruned) {
         await this.pruneLocked();
       }
       this.mergePending();
+      if (pruned) this.onPruned(this.getEvents());
     });
   }
 
@@ -324,6 +327,11 @@ export class HistoryStore {
 
   private async pruneLocked(): Promise<void> {
     const retained = this.retain(this.events);
+    await this.writeRetained(retained);
+    this.events = retained;
+  }
+
+  private async writeRetained(retained: HistoryEvent[]): Promise<void> {
     const keepBySession = new Map<string, HistoryEvent[]>();
     for (const event of retained) {
       const records = keepBySession.get(event.sessionId) ?? [];
@@ -344,8 +352,6 @@ export class HistoryStore {
         await fs.rename(tempPath, filePath);
       }
     }
-    this.events = retained;
-    this.onPruned(this.getEvents());
   }
 
   private retain(events: HistoryEvent[]): HistoryEvent[] {

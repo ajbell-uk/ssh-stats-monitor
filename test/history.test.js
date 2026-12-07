@@ -228,6 +228,38 @@ test("clear prevents another window from writing buffered pre-clear events", asy
   await rm(directory, { recursive: true, force: true });
 });
 
+test("clear retains newer samples written while it waits for the lock", async () => {
+  const { directory, store } = await temporaryStore();
+  await store.initialize();
+  const sessionId = randomUUID();
+  const lock = path.join(directory, ".history.lock");
+  await writeFile(lock, String(process.pid), "utf8");
+  const clearing = store.clear();
+  const sample = sampleFromReading(reading(sessionId), Date.now() + 1000);
+  await writeFile(path.join(directory, `${sessionId}.jsonl`), `${JSON.stringify(sample)}\n`, "utf8");
+  await rm(lock);
+  await clearing;
+  assert.deepEqual(store.getEvents(), [sample]);
+  const recovered = new HistoryStore(directory, 24, 100000);
+  await recovered.initialize();
+  assert.deepEqual(recovered.getEvents(), [sample]);
+  await Promise.all([store.dispose(), recovered.dispose()]);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("ordinary flushes do not send full snapshots", async () => {
+  const { directory } = await temporaryStore();
+  let snapshots = 0;
+  const store = new HistoryStore(directory, 24, 100, () => {}, () => snapshots++);
+  await store.initialize();
+  const initialSnapshots = snapshots;
+  store.record(sampleFromReading(reading(randomUUID()), Date.now()));
+  await store.flush();
+  assert.equal(snapshots, initialSnapshots);
+  await store.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
+
 test("repairs an interrupted tail before appending new samples", async () => {
   const { directory, store } = await temporaryStore();
   const sessionId = randomUUID();
