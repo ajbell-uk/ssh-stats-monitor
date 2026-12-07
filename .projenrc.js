@@ -97,7 +97,10 @@ project.addScripts({
 });
 
 const triggers = { push: {}, pullRequest: {}, workflowDispatch: {} };
+// StepSecurity's run policy requires Harden-Runner to be the first step of every job.
+const harden = { uses: "step-security/harden-runner@v2", with: { "egress-policy": "audit" } };
 const setup = [
+  harden,
   { uses: "actions/checkout@v4" },
   { uses: "actions/setup-node@v4", with: { "node-version": "24", cache: "npm" } },
   { run: "npm ci" },

@@ -11,6 +11,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - id: auto_593279d0
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
       - id: auto_c3fe249f
         uses: actions/checkout@v4
       - id: auto_e5877e7f
