@@ -22,7 +22,7 @@ const project = new javascript.NodeProject({
 
 project.addFields({
   displayName: "SSH Stats Monitor",
-  description: "Live ping, jitter, packet loss and up/down speed for your Remote-SSH session, in the status bar.",
+  description: "Live RTT, jitter, retransmission and up/down speed for your Remote-SSH session, with local history.",
   version: "0.1.0",
   publisher: "local",
   private: true,
@@ -37,7 +37,10 @@ project.addFields({
   activationEvents: ["onStartupFinished"],
   main: "./out/extension.js",
   contributes: {
-    commands: [{ command: "sshStats.showDetails", title: "SSH Stats: Show Connection Details" }],
+    commands: [
+      { command: "sshStats.showDetails", title: "SSH Stats: Show Connection Details" },
+      { command: "sshStats.showHistory", title: "SSH Stats: Show History" },
+    ],
     configuration: {
       title: "SSH Stats Monitor",
       properties: {
@@ -64,6 +67,18 @@ project.addFields({
         "sshStats.showSpeed": {
           type: "boolean", default: true,
           description: "Show up/down throughput of the SSH tunnel in the status bar.",
+        },
+        "sshStats.history.enabled": {
+          type: "boolean", default: true,
+          description: "Record SSH metrics locally and enable the history panel.",
+        },
+        "sshStats.history.retentionHours": {
+          type: "number", default: 24, minimum: 1,
+          description: "Retain SSH history for this many hours. Faster polling uses the sample limit sooner and shortens the effective history.",
+        },
+        "sshStats.history.maxSamples": {
+          type: "number", default: 100000, minimum: 1, maximum: 1000000,
+          description: "Maximum number of retained SSH metric samples.",
         },
       },
     },

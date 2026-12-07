@@ -13,6 +13,7 @@ $stage = Join-Path ([System.IO.Path]::GetTempPath()) "vsix-$($pkg.name)-$($pkg.v
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'extension\out') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'extension\media') | Out-Null
 
 Copy-Item (Join-Path $root 'package.json') -Destination (Join-Path $stage 'extension') -Force
 Copy-Item (Join-Path $root 'README.md')    -Destination (Join-Path $stage 'extension') -Force
@@ -20,6 +21,7 @@ Copy-Item (Join-Path $root 'README.md')    -Destination (Join-Path $stage 'exten
 # extensionless part has none to declare.
 Copy-Item (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'extension\LICENSE.txt') -Force
 Copy-Item (Join-Path $root 'out\*.js')     -Destination (Join-Path $stage 'extension\out') -Force
+Copy-Item (Join-Path $root 'media\*')      -Destination (Join-Path $stage 'extension\media') -Recurse -Force
 
 $desc = [System.Security.SecurityElement]::Escape($pkg.description)
 @"
@@ -53,6 +55,7 @@ $desc = [System.Security.SecurityElement]::Escape($pkg.description)
   <Default Extension="vsixmanifest" ContentType="text/xml" />
   <Default Extension="xml" ContentType="text/xml" />
   <Default Extension="js" ContentType="application/javascript" />
+  <Default Extension="css" ContentType="text/css" />
   <Default Extension="md" ContentType="text/markdown" />
   <Default Extension="txt" ContentType="text/plain" />
 </Types>

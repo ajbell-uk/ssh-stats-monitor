@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import {
   SocketSample,
   readEstablishedSshSockets,
@@ -12,6 +13,10 @@ export interface Reading {
   upBps: number;
   /** Undefined on the first tick after (re)connect, when there is no baseline yet. */
   hasRates: boolean;
+  counterReset?: boolean;
+  intervalMs?: number;
+  /** Opaque identifier for this socket's history; never contains its addresses. */
+  sessionId: string;
 
   rttMs?: number;
   jitterMs?: number;
@@ -54,29 +59,42 @@ export type MonitorState =
  */
 export class SshMonitor {
   private baseline?: Baseline;
+  private socketKey?: string;
+  private sessionId?: string;
 
   async poll(nowMs: number): Promise<MonitorState> {
     let sockets: SocketSample[];
     try {
       sockets = await readEstablishedSshSockets();
     } catch (e) {
+      this.baseline = undefined;
+      this.socketKey = undefined;
+      this.sessionId = undefined;
       return { kind: "error", message: e instanceof Error ? e.message : String(e) };
     }
 
     const picked = selectSessionSocket(sockets, sessionIdentityFromEnv());
     if (!picked) {
       this.baseline = undefined;
+      this.socketKey = undefined;
+      this.sessionId = undefined;
       return { kind: "no-socket" };
     }
 
     const s = picked.socket;
     const key = socketKey(s);
+    if (this.socketKey !== key) {
+      this.socketKey = key;
+      this.sessionId = randomUUID();
+    }
+    const sessionId = this.sessionId ?? (this.sessionId = randomUUID());
     const prev = this.baseline;
 
     const reading: Reading = {
       downBps: 0,
       upBps: 0,
       hasRates: false,
+      sessionId,
       rttMs: s.rttMs,
       jitterMs: s.rttVarMs,
       minRttMs: s.minRttMs,
@@ -97,10 +115,15 @@ export class SshMonitor {
       const dRetrans = s.bytesRetrans - prev.bytesRetrans;
 
       // Counters only ever climb; a negative delta means they were reset under us.
+      if (dDown < 0 || dUp < 0 || dRetrans < 0) {
+        reading.counterReset = true;
+        reading.lifetimeLossPct = undefined;
+      }
       if (dDown >= 0 && dUp >= 0) {
         reading.downBps = dDown / secs;
         reading.upBps = dUp / secs;
         reading.hasRates = true;
+        reading.intervalMs = nowMs - prev.atMs;
         if (dDown > 0 && dRetrans >= 0) {
           reading.lossPct = (dRetrans / dDown) * 100;
         }

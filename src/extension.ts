@@ -1,17 +1,31 @@
+import { randomUUID } from "crypto";
 import * as vscode from "vscode";
 import { MonitorState, Reading, SshMonitor, formatBitrate, formatBytes } from "./monitor";
+import { HistoryEvent, HistoryStore, sampleFromReading } from "./history";
+import { HistoryPanel } from "./historyPanel";
 
 let timer: NodeJS.Timeout | undefined;
 let output: vscode.OutputChannel | undefined;
 let latest: MonitorState | undefined;
+let historyStore: HistoryStore | undefined;
+let historyPanel: HistoryPanel | undefined;
+let lastHistoryError: string | undefined;
+let activeSessionId: string | undefined;
+let lastGapKind: "no-socket" | "error" | undefined;
+let historyConfiguration: Promise<void> | undefined;
 
-export function activate(context: vscode.ExtensionContext) {
+export async function activate(context: vscode.ExtensionContext) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 1000);
   item.command = "sshStats.showDetails";
   context.subscriptions.push(item);
 
   output = vscode.window.createOutputChannel("SSH Stats");
   context.subscriptions.push(output);
+
+  historyPanel = new HistoryPanel(context, () => historyStore, () => cfg("history.enabled", true), reportHistoryError);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("sshStats.showHistory", () => historyPanel?.open())
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("sshStats.showDetails", () => {
@@ -23,14 +37,18 @@ export function activate(context: vscode.ExtensionContext) {
   const monitor = new SshMonitor();
   let inFlight = false;
 
+  void configureHistory(context);
+
   const tick = async () => {
     if (inFlight) {
       return;
     }
     inFlight = true;
     try {
-      latest = await monitor.poll(Date.now());
+      const sampledAt = Date.now();
+      latest = await monitor.poll(sampledAt);
       render(item, latest);
+      recordHistory(latest, sampledAt);
     } finally {
       inFlight = false;
     }
@@ -48,6 +66,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("sshStats")) {
         schedule();
+        void configureHistory(context);
         void tick();
       }
     })
@@ -69,6 +88,7 @@ export function deactivate() {
   if (timer) {
     clearInterval(timer);
   }
+  return historyStore?.dispose();
 }
 
 function cfg<T>(key: string, fallback: T): T {
@@ -139,11 +159,11 @@ function tooltip(r: Reading): vscode.MarkdownString {
   rows.push(["Jitter", r.jitterMs !== undefined ? `${r.jitterMs.toFixed(1)} ms` : "—"]);
   rows.push(["Best ever", r.minRttMs !== undefined ? `${r.minRttMs.toFixed(1)} ms` : "—"]);
   rows.push([
-    "Loss (now)",
+    "Retransmission (interval)",
     r.lossPct !== undefined ? `${r.lossPct.toFixed(2)} %` : "—",
   ]);
   rows.push([
-    "Loss (session)",
+    "Retransmission (session)",
     r.lifetimeLossPct !== undefined ? `${r.lifetimeLossPct.toFixed(2)} %` : "—",
   ]);
   rows.push(["Down", `${formatBitrate(r.downBps)}  (${formatBytes(r.totalDownBytes)} total)`]);
@@ -188,8 +208,106 @@ function describe(state: MonitorState | undefined): string {
     `[${stamp}] peer=${r.peer} exact=${r.exact}\n` +
     `  rtt=${r.rttMs?.toFixed(1)}ms jitter=${r.jitterMs?.toFixed(1)}ms min=${r.minRttMs?.toFixed(1)}ms\n` +
     `  down=${formatBitrate(r.downBps)} up=${formatBitrate(r.upBps)}\n` +
-    `  loss(now)=${r.lossPct?.toFixed(2)}% loss(session)=${r.lifetimeLossPct?.toFixed(2)}%\n` +
+    `  retransmission(interval)=${r.lossPct?.toFixed(2)}% retransmission(session)=${r.lifetimeLossPct?.toFixed(2)}%\n` +
     `  cwnd=${r.cwnd} rto=${r.rtoMs}ms backoff=${r.backoff ?? 0}\n` +
     `  total down=${formatBytes(r.totalDownBytes)} up=${formatBytes(r.totalUpBytes)}`
   );
+}
+
+function configureHistory(context: vscode.ExtensionContext): Promise<void> {
+  const task = historyConfiguration
+    ? historyConfiguration.then(() => configureHistoryNow(context))
+    : configureHistoryNow(context);
+  historyConfiguration = task.catch((error: unknown) => {
+    reportHistoryError(error instanceof Error ? error.message : String(error));
+  });
+  return historyConfiguration;
+}
+
+async function configureHistoryNow(context: vscode.ExtensionContext): Promise<void> {
+  if (!cfg("history.enabled", true)) {
+    await historyStore?.dispose();
+    historyStore = undefined;
+    activeSessionId = undefined;
+    lastGapKind = undefined;
+    historyPanel?.status(false);
+    return;
+  }
+
+  const retentionHours = cfg("history.retentionHours", 24);
+  const maxSamples = cfg("history.maxSamples", 100000);
+  if (historyStore) {
+    historyStore.setLimits(retentionHours, maxSamples);
+    if (!historyStore.isInitialized()) {
+      try {
+        await historyStore.initialize();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        reportHistoryError(message);
+      }
+    }
+    historyPanel?.status(true, historyStore.getStorageError());
+    return;
+  }
+
+  const store = new HistoryStore(
+    context.globalStorageUri.fsPath,
+    retentionHours,
+    maxSamples,
+    reportHistoryError,
+    (events) => historyPanel?.snapshot(events, cfg("history.enabled", true), historyStore?.getStorageError())
+  );
+  historyStore = store;
+  try {
+    await store.initialize();
+    lastHistoryError = undefined;
+    historyPanel?.status(true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    reportHistoryError(message);
+    historyPanel?.status(true, message);
+  }
+}
+
+function recordHistory(state: MonitorState, timestamp: number): void {
+  const store = historyStore;
+  if (!store || !cfg("history.enabled", true)) {
+    return;
+  }
+
+  let event: HistoryEvent | undefined;
+  if (state.kind === "reading") {
+    const reading = state.reading;
+    activeSessionId = reading.sessionId;
+    lastGapKind = undefined;
+    event = sampleFromReading(reading, timestamp);
+  } else if (lastGapKind !== state.kind) {
+    const sessionId = activeSessionId ?? "";
+    event = {
+      kind: "gap",
+      eventId: randomUUID(),
+      timestamp,
+      sessionId,
+      segmentId: sessionId,
+      reason: state.kind,
+    };
+    lastGapKind = state.kind;
+    activeSessionId = undefined;
+  }
+
+  if (event) {
+    const stored = store.record(event);
+    if (store.isInitialized()) {
+      historyPanel?.update(stored, true, store.getStorageError());
+    }
+  }
+}
+
+function reportHistoryError(message: string): void {
+  historyPanel?.status(cfg("history.enabled", true), message);
+  if (message !== lastHistoryError) {
+    lastHistoryError = message;
+    output?.appendLine(`[${new Date().toISOString()}] history storage error: ${message}`);
+    void vscode.window.showWarningMessage(`SSH history could not be saved: ${message}. Live monitoring continues.`);
+  }
 }
