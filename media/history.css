@@ -507,8 +507,10 @@ body.compact svg {
 }
 
 @media (max-width: 760px) {
+  /* Single column: filters, live tiles, notice, empty state, charts each get their own row. */
   body.compact main {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto minmax(0, 1fr);
   }
 
   body.compact .controls,
@@ -516,6 +518,11 @@ body.compact svg {
     grid-column: 1;
     justify-content: flex-start;
   }
+
+  body.compact .live { grid-row: 2; }
+  body.compact #notice { grid-row: 3; }
+  body.compact #empty { grid-row: 4; }
+  body.compact #charts { grid-row: 5; }
 
   body.compact #charts {
     grid-template-columns: minmax(0, 1fr);
