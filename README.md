@@ -74,7 +74,7 @@ The history panel plots RTT/jitter, download/upload throughput and **retransmiss
 
 Full-resolution history is pruned to both `sshStats.history.retentionHours` and `sshStats.history.maxSamples`. At the default 1-second poll interval, 100,000 samples is more than 24 hours; faster polling reaches the sample cap sooner and shortens the effective history. Set `sshStats.history.enabled` to `false` to stop recording and disable the panel. Use **Clear History** in the panel to remove persisted data; it asks for confirmation first.
 
-Storage failures are reported in the **SSH Stats** output channel and do not stop live monitoring. Multiple Remote-SSH windows store separate per-session files under the same remote extension storage location.
+Storage failures are reported in the **SSH Stats** output channel and do not stop live monitoring. Multiple Remote-SSH windows on the same remote host share one SQLite database (`history.sqlite`) under the remote extension storage location, with each record tagged by its session ID. The JSON Lines fallback instead writes a separate per-session file for each session in that location.
 
 ## Requirements
 

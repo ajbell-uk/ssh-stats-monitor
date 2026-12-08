@@ -492,7 +492,15 @@ export class SqliteHistoryStore implements HistoryBackend {
     const db = this.openDb();
     const imported: HistoryEvent[] = [];
     for (const file of files) {
-      const content = fs.readFileSync(path.join(this.directory, file), "utf8");
+      let content: string;
+      try {
+        content = fs.readFileSync(path.join(this.directory, file), "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          continue; // Another window already imported and removed it.
+        }
+        throw error;
+      }
       const lastNewline = content.lastIndexOf("\n");
       // A final line without a newline is an interrupted write and is ignored.
       for (const line of (lastNewline >= 0 ? content.slice(0, lastNewline) : "").split("\n")) {
@@ -511,7 +519,13 @@ export class SqliteHistoryStore implements HistoryBackend {
     }
     this.transaction(db, () => this.insertEvents(db, imported));
     for (const file of files) {
-      fs.unlinkSync(path.join(this.directory, file));
+      try {
+        fs.unlinkSync(path.join(this.directory, file));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw error;
+        }
+      }
     }
   }
 

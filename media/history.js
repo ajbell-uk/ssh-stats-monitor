@@ -25,6 +25,10 @@
     const events = [];
     let previous;
     for (const point of data.points) {
+      // Gaps recorded inside a bucket (polling errors, missing sockets) stay visible, including gap-only buckets.
+      if (point.gaps > 0) {
+        events.push({ kind: "gap", timestamp: point.timestamp, sessionId: "rollup", segmentId: "rollup", reason: "no-socket" });
+      }
       if (point.samples === 0) continue;
       if (previous !== undefined && point.timestamp - previous > data.bucketMs * 3) {
         events.push({ kind: "gap", timestamp: previous + data.bucketMs, sessionId: "rollup", segmentId: "rollup", reason: "no-socket" });
@@ -64,7 +68,7 @@
     const oldest = stats.oldestTimestamp !== undefined ? ` Oldest retained: ${formatTimestamp(stats.oldestTimestamp)}.` : "";
     statsLine.textContent = stats.backend === "sqlite"
       ? `Storage: SQLite — ${stats.rawEvents.toLocaleString()} raw events, ${stats.rollupBuckets.toLocaleString()} minute rollups, ${formatBytes(stats.bytes)}.${oldest}`
-      : "Storage: JSON fallback — this Node.js runtime has no node:sqlite, so only raw samples are kept and ranges beyond the raw retention window are unavailable.";
+      : "Storage: JSON fallback — only raw samples are kept, so ranges beyond the raw retention window are unavailable. The SSH Stats output channel says why SQLite was not used.";
   }
 
   function selectedEvents() {
@@ -346,9 +350,12 @@
       state.enabled = message.enabled === true;
       state.storageError = typeof message.storageError === "string" ? message.storageError : undefined;
       if (message.stats) state.stats = message.stats;
+      // A snapshot can follow a clear or a prune, so cached rollups may be stale.
+      state.rollups = undefined;
       summaryAt = 0;
       refreshSessions();
       render();
+      requestRollups();
     } else if (message.type === "event" && message.event && typeof message.event.timestamp === "number") {
       const entry = message.event;
       if (!state.events.some((item) => item.eventId === entry.eventId)) {

@@ -136,6 +136,7 @@ export class HistoryPanel {
           enabled: true,
           events: [],
           storageError: undefined,
+          stats: await store.getStats(),
         });
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error);
