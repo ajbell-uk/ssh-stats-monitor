@@ -366,6 +366,25 @@
         }
       }
       lines.push(current);
+      // A single part (long timestamp, huge value) can still be wider than the plot: wrap it by words.
+      for (let i = 0; i < lines.length; i++) {
+        if (measure(lines[i]) <= maxWidth || !lines[i].includes(" ")) continue;
+        const words = lines[i].split(" ").filter(Boolean);
+        const wrapped = [];
+        let row = "";
+        for (const word of words) {
+          const candidate = row ? row + " " + word : word;
+          if (!row || measure(candidate) <= maxWidth) {
+            row = candidate;
+          } else {
+            wrapped.push(row);
+            row = word;
+          }
+        }
+        wrapped.push(row);
+        lines.splice(i, 1, ...wrapped);
+        i += wrapped.length - 1;
+      }
 
       const lineHeight = 14;
       const boxWidth = Math.min(maxWidth + 12, Math.max(...lines.map(measure)) + 12);
