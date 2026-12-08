@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $pkg = Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
-$vsix = Join-Path $root "$($pkg.name)-$($pkg.version).vsix"
+$vsix = Join-Path $root "dist\vsix\$($pkg.name)-$($pkg.version).vsix"
 if (-not (Test-Path -LiteralPath $vsix)) { throw "no vsix at $vsix - run npm run package" }
 
 $name = Split-Path -Leaf $vsix

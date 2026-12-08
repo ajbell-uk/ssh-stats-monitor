@@ -27,9 +27,14 @@ jspm_packages/
 .yarn-integrity
 .cache
 out/
+/dist/
 *.vsix
 *.tsbuildinfo
 .vscode-test/
-!/.github/workflows/ci.yml
-!/.github/workflows/vsix.yml
+!/.github/workflows/build.yml
+!/.github/workflows/self-mutation.yml
+/dist/changelog.md
+/dist/version.txt
+!/.github/workflows/release.yml
+!/.vscodeignore
 !/.projenrc.js

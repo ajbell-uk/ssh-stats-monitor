@@ -15,11 +15,11 @@ export interface SocketSample {
   minRttMs?: number;
 
   /** Cumulative bytes written by the remote host towards us (our download). */
-  bytesSent: number;
+  bytesSent?: number;
   /** Cumulative bytes the remote host has read from us (our upload). */
-  bytesReceived: number;
+  bytesReceived?: number;
   /** Cumulative bytes retransmitted. */
-  bytesRetrans: number;
+  bytesRetrans?: number;
 
   cwnd?: number;
   /** Retransmit timeout, milliseconds. Ballooning here means the link is in trouble. */
@@ -65,9 +65,6 @@ export function parseSsOutput(raw: string): SocketSample[] {
         localPort: local.port,
         peerAddr: peer.host,
         peerPort: peer.port,
-        bytesSent: 0,
-        bytesReceived: 0,
-        bytesRetrans: 0,
       };
       out.push(current);
       continue;
@@ -182,8 +179,8 @@ export function selectSessionSocket(
 
   let best: SocketSample | undefined;
   for (const s of sockets) {
-    const traffic = s.bytesSent + s.bytesReceived;
-    if (!best || traffic > best.bytesSent + best.bytesReceived) {
+    const traffic = (s.bytesSent ?? 0) + (s.bytesReceived ?? 0);
+    if (!best || traffic > (best.bytesSent ?? 0) + (best.bytesReceived ?? 0)) {
       best = s;
     }
   }

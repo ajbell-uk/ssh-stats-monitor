@@ -134,8 +134,8 @@ function render(item: vscode.StatusBarItem, state: MonitorState | undefined) {
   parts.push(r.rttMs !== undefined ? `${Math.round(r.rttMs)}ms` : "—");
 
   if (cfg("showSpeed", true)) {
-    parts.push(`$(arrow-down)${formatBitrate(r.downBps)}`);
-    parts.push(`$(arrow-up)${formatBitrate(r.upBps)}`);
+    parts.push(`$(arrow-down)${formatBitrate(r.downBps ?? 0)}`);
+    parts.push(`$(arrow-up)${formatBitrate(r.upBps ?? 0)}`);
   }
 
   item.text = parts.join(" ");
@@ -167,8 +167,8 @@ function tooltip(r: Reading): vscode.MarkdownString {
     "Retransmission (session)",
     r.lifetimeLossPct !== undefined ? `${r.lifetimeLossPct.toFixed(2)} %` : "—",
   ]);
-  rows.push(["Down", `${formatBitrate(r.downBps)}  (${formatBytes(r.totalDownBytes)} total)`]);
-  rows.push(["Up", `${formatBitrate(r.upBps)}  (${formatBytes(r.totalUpBytes)} total)`]);
+  rows.push(["Down", `${formatBitrate(r.downBps ?? 0)}  (${formatBytes(r.totalDownBytes ?? 0)} total)`]);
+  rows.push(["Up", `${formatBitrate(r.upBps ?? 0)}  (${formatBytes(r.totalUpBytes ?? 0)} total)`]);
   rows.push(["Congestion window", r.cwnd !== undefined ? String(r.cwnd) : "—"]);
   rows.push(["Retransmit timeout", r.rtoMs !== undefined ? `${r.rtoMs} ms` : "—"]);
 
@@ -208,10 +208,10 @@ function describe(state: MonitorState | undefined): string {
   return (
     `[${stamp}] peer=${r.peer} exact=${r.exact}\n` +
     `  rtt=${r.rttMs?.toFixed(1)}ms jitter=${r.jitterMs?.toFixed(1)}ms min=${r.minRttMs?.toFixed(1)}ms\n` +
-    `  down=${formatBitrate(r.downBps)} up=${formatBitrate(r.upBps)}\n` +
+    `  down=${formatBitrate(r.downBps ?? 0)} up=${formatBitrate(r.upBps ?? 0)}\n` +
     `  retransmission(interval)=${r.lossPct?.toFixed(2)}% retransmission(session)=${r.lifetimeLossPct?.toFixed(2)}%\n` +
     `  cwnd=${r.cwnd} rto=${r.rtoMs}ms backoff=${r.backoff ?? 0}\n` +
-    `  total down=${formatBytes(r.totalDownBytes)} up=${formatBytes(r.totalUpBytes)}`
+    `  total down=${formatBytes(r.totalDownBytes ?? 0)} up=${formatBytes(r.totalUpBytes ?? 0)}`
   );
 }
 
