@@ -175,7 +175,8 @@ export class HistoryPanel {
       }
       try {
         await store.clear();
-        await webview.postMessage({
+        // Every open view (editor tab and bottom panel) must drop its cached events, rollups and counts.
+        this.broadcast({
           type: "snapshot",
           enabled: true,
           events: store.getEvents(),

@@ -143,7 +143,9 @@ export class SqliteHistoryStore implements HistoryBackend {
     try {
       fs.mkdirSync(this.directory, { recursive: true });
       this.openDb();
-      this.importLegacyFiles();
+      // Imported files are only removed once initialization has fully succeeded, so a later failure
+      // (and the JSON fallback it triggers) still finds the original history.
+      const legacyFiles = this.importLegacyFiles();
       this.pruneNow();
       const merged = new Map(this.loadEvents().map((event) => [event.eventId, event]));
       for (const event of this.pending) {
@@ -153,6 +155,7 @@ export class SqliteHistoryStore implements HistoryBackend {
       if (this.disposed) {
         return;
       }
+      this.removeLegacyFiles(legacyFiles);
       this.initialized = true;
       this.storageError = undefined;
       this.onPruned(this.getEvents());
@@ -507,11 +510,14 @@ export class SqliteHistoryStore implements HistoryBackend {
     return events;
   }
 
-  /** Moves records from the previous per-session JSONL format into the database, then removes the files. */
-  private importLegacyFiles(): void {
+  /**
+   * Copies records from the previous per-session JSONL format into the database and returns the files to
+   * remove. Re-importing is safe: duplicate event IDs are ignored and rollups only count new rows.
+   */
+  private importLegacyFiles(): string[] {
     const files = fs.readdirSync(this.directory).filter((file) => LEGACY_FILE_PATTERN.test(file));
     if (files.length === 0) {
-      return;
+      return [];
     }
     const db = this.openDb();
     const imported: HistoryEvent[] = [];
@@ -542,6 +548,10 @@ export class SqliteHistoryStore implements HistoryBackend {
       }
     }
     this.transaction(db, () => this.insertEvents(db, imported));
+    return files;
+  }
+
+  private removeLegacyFiles(files: string[]): void {
     for (const file of files) {
       try {
         fs.unlinkSync(path.join(this.directory, file));
@@ -593,8 +603,8 @@ function eventToParams(event: HistoryEvent): unknown[] {
     orNull(sample?.upBps),
     orNull(sample?.intervalRetransmissionPct),
     orNull(sample?.retransmissionPct),
-    sample ? sample.totalDownBytes : null,
-    sample ? sample.totalUpBytes : null,
+    sample?.totalDownBytes ?? null,
+    sample?.totalUpBytes ?? null,
     orNull(sample?.cwnd),
     orNull(sample?.rtoMs),
     orNull(sample?.backoff),

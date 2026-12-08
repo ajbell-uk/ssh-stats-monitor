@@ -332,3 +332,43 @@ test("sqlite: a window drops cached rows that another window pruned from the sha
   await Promise.all([first.dispose(), second.dispose()]);
   await rm(directory, { recursive: true, force: true });
 });
+
+test("sqlite: legacy files survive a failed initialization and import exactly once afterwards", { skip }, async () => {
+  const directory = await temporaryDirectory();
+  const sessionId = randomUUID();
+  const legacy = sample(sessionId, Date.now() - 1000);
+  const file = path.join(directory, `${sessionId}.jsonl`);
+  await writeFile(file, `${JSON.stringify(legacy)}\n`, "utf8");
+
+  const failing = open(directory, { onError: () => undefined });
+  failing.loadEvents = () => {
+    throw new Error("simulated failure after import");
+  };
+  await assert.rejects(failing.initialize(), /simulated failure/);
+  assert.equal((await readdir(directory)).includes(`${sessionId}.jsonl`), true, "legacy file is kept for the JSON fallback");
+
+  const store = open(directory);
+  await store.initialize();
+  assert.equal((await readdir(directory)).includes(`${sessionId}.jsonl`), false);
+  assert.equal(store.getEvents().length, 1);
+  const { points } = await store.getRollups(Infinity);
+  assert.equal(points.reduce((sum, point) => sum + point.samples, 0), 1, "the re-import is not double counted");
+  await Promise.all([failing.dispose(), store.dispose()]);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("sqlite: samples without byte totals are persisted instead of rejected", { skip }, async () => {
+  const directory = await temporaryDirectory();
+  const errors = [];
+  const store = open(directory, { onError: (message) => errors.push(message) });
+  await store.initialize();
+  const partial = sample(randomUUID(), Date.now());
+  delete partial.totalDownBytes;
+  delete partial.totalUpBytes;
+  store.record(partial);
+  await store.flush();
+  assert.deepEqual(errors, []);
+  assert.equal((await store.getStats()).rawEvents, 1);
+  await store.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
