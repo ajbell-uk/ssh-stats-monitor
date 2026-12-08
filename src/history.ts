@@ -21,8 +21,8 @@ export interface HistorySample {
   upBps?: number;
   intervalRetransmissionPct?: number;
   retransmissionPct?: number;
-  totalDownBytes: number;
-  totalUpBytes: number;
+  totalDownBytes?: number;
+  totalUpBytes?: number;
   cwnd?: number;
   rtoMs?: number;
   backoff?: number;
@@ -53,16 +53,16 @@ export function sampleFromReading(reading: Reading, timestamp: number): HistoryS
     sessionId: reading.sessionId,
     segmentId: reading.sessionId,
     exact: reading.exact,
-    totalDownBytes: reading.totalDownBytes,
-    totalUpBytes: reading.totalUpBytes,
   };
+  assignIfDefined(sample, "totalDownBytes", reading.totalDownBytes);
+  assignIfDefined(sample, "totalUpBytes", reading.totalUpBytes);
   assignIfDefined(sample, "intervalMs", reading.intervalMs);
   assignIfDefined(sample, "rttMs", reading.rttMs);
   assignIfDefined(sample, "jitterMs", reading.jitterMs);
   assignIfDefined(sample, "minRttMs", reading.minRttMs);
   if (reading.hasRates) {
-    sample.downBps = reading.downBps;
-    sample.upBps = reading.upBps;
+    assignIfDefined(sample, "downBps", reading.downBps);
+    assignIfDefined(sample, "upBps", reading.upBps);
   }
   if (reading.counterReset) {
     sample.counterReset = true;
@@ -98,6 +98,7 @@ export class HistoryStore {
   private maxSamples: number;
   private clearing = false;
   private flushInFlight?: Promise<void>;
+  private initializeInFlight?: Promise<void>;
 
   constructor(
     private readonly directory: string,
@@ -111,6 +112,28 @@ export class HistoryStore {
   }
 
   async initialize(): Promise<void> {
+    if (this.disposed || this.initialized) return;
+    if (this.initializeInFlight) return this.initializeInFlight;
+    if (!this.timer) {
+      this.timer = setInterval(() => {
+        if (this.initialized) {
+          void this.flush();
+        } else {
+          void this.initialize().catch(() => undefined);
+        }
+      }, FLUSH_INTERVAL_MS);
+      this.timer.unref();
+    }
+    const operation = this.initializeOnce();
+    this.initializeInFlight = operation;
+    try {
+      await operation;
+    } finally {
+      this.initializeInFlight = undefined;
+    }
+  }
+
+  private async initializeOnce(): Promise<void> {
     try {
       await fs.mkdir(this.directory, { recursive: true });
       await this.prune();
@@ -125,10 +148,6 @@ export class HistoryStore {
       this.initialized = true;
       this.storageError = undefined;
       this.onPruned(this.getEvents());
-      this.timer = setInterval(() => {
-        void this.flush();
-      }, FLUSH_INTERVAL_MS);
-      this.timer.unref();
     } catch (error) {
       this.reportError(error);
       throw error;
@@ -185,16 +204,17 @@ export class HistoryStore {
   }
 
   async clear(): Promise<void> {
-    const recordsToClear = new Set(this.events);
+    const cutoff = Date.now();
     this.clearing = true;
     try {
       await this.flushInFlight;
       await this.withLock(async () => {
-        const files = await this.sessionFiles();
-        await Promise.all(files.map((file) => fs.unlink(path.join(this.directory, file))));
+        await fs.writeFile(path.join(this.directory, ".history-cleared"), String(cutoff), "utf8");
+        this.events = (await this.readAllFiles()).filter((event) => event.timestamp > cutoff);
+        await this.writeRetained(this.events);
+        this.pending = this.pending.filter((event) => event.timestamp > cutoff);
+        this.mergePending();
       });
-      this.events = this.events.filter((event) => !recordsToClear.has(event));
-      this.pending = this.events.slice();
       this.storageError = undefined;
     } finally {
       this.clearing = false;
@@ -221,10 +241,15 @@ export class HistoryStore {
   }
 
   private async flushBatch(): Promise<void> {
-    const batch = this.pending;
+    let batch = this.pending;
     this.pending = [];
     try {
       await this.withLock(async () => {
+        const clearedAt = await this.clearedAt();
+        const existing = await this.readAllFiles();
+        const existingIds = new Set(existing.map((event) => event.eventId));
+        batch = batch.filter((event) => event.timestamp > clearedAt && !existingIds.has(event.eventId));
+        this.pending = this.pending.filter((event) => event.timestamp > clearedAt);
         const bySession = new Map<string, HistoryEvent[]>();
         for (const event of batch) {
           const records = bySession.get(event.sessionId) ?? [];
@@ -239,10 +264,13 @@ export class HistoryStore {
           );
         }
         this.events = await this.readAllFiles();
-        if (this.shouldPrune(this.events)) {
+        const pruned = this.shouldPrune(this.events);
+        if (pruned) {
           await this.pruneLocked();
         }
+        this.mergePending();
         this.storageError = undefined;
+        if (pruned) this.onPruned(this.getEvents());
       });
     } catch (error) {
       const restored = batch.concat(this.pending);
@@ -263,21 +291,47 @@ export class HistoryStore {
     if (this.timer) {
       clearInterval(this.timer);
     }
+    await this.initializeInFlight?.catch(() => undefined);
     await this.flush();
+    if (this.pending.length && !this.storageError) await this.flush();
     this.disposed = true;
   }
 
   private async prune(): Promise<void> {
     await this.withLock(async () => {
       this.events = await this.readAllFiles();
-      if (this.shouldPrune(this.events)) {
+      const pruned = this.shouldPrune(this.events);
+      if (pruned) {
         await this.pruneLocked();
       }
+      this.mergePending();
+      if (pruned) this.onPruned(this.getEvents());
     });
+  }
+
+  private mergePending(): void {
+    const events = new Map(this.events.map((event) => [event.eventId, event]));
+    for (const event of this.pending) events.set(event.eventId, event);
+    this.events = [...events.values()].sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  private async clearedAt(): Promise<number> {
+    try {
+      const value = Number(await fs.readFile(path.join(this.directory, ".history-cleared"), "utf8"));
+      return Number.isFinite(value) ? value : 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+      throw error;
+    }
   }
 
   private async pruneLocked(): Promise<void> {
     const retained = this.retain(this.events);
+    await this.writeRetained(retained);
+    this.events = retained;
+  }
+
+  private async writeRetained(retained: HistoryEvent[]): Promise<void> {
     const keepBySession = new Map<string, HistoryEvent[]>();
     for (const event of retained) {
       const records = keepBySession.get(event.sessionId) ?? [];
@@ -298,8 +352,6 @@ export class HistoryStore {
         await fs.rename(tempPath, filePath);
       }
     }
-    this.events = retained;
-    this.onPruned(this.getEvents());
   }
 
   private retain(events: HistoryEvent[]): HistoryEvent[] {
@@ -307,10 +359,6 @@ export class HistoryStore {
     const recent = events.filter((event) => event.timestamp >= cutoff);
     const sampleCount = recent.reduce((count, event) => count + (event.kind === "sample" ? 1 : 0), 0);
     const excess = Math.max(0, sampleCount - Math.max(1, Math.floor(this.maxSamples)));
-    if (excess === 0) {
-      return recent;
-    }
-
     let remaining = excess;
     const retained: HistoryEvent[] = [];
     for (const event of recent) {
@@ -321,12 +369,16 @@ export class HistoryStore {
       }
     }
     const firstSample = retained.find((event) => event.kind === "sample");
-    return firstSample ? retained.filter((event) => event.timestamp >= firstSample.timestamp) : retained;
+    const fromFirstSample = excess > 0 && firstSample
+      ? retained.filter((event) => event.timestamp >= firstSample.timestamp)
+      : retained;
+    return fromFirstSample.slice(-Math.max(2, Math.floor(this.maxSamples) * 2));
   }
 
   private shouldPrune(events: HistoryEvent[]): boolean {
     const cutoff = Date.now() - Math.max(1, this.retentionHours) * 60 * 60 * 1000;
     let samples = 0;
+    if (events.length > Math.max(2, Math.floor(this.maxSamples) * 2)) return true;
     for (const event of events) {
       if (event.timestamp < cutoff) {
         return true;
@@ -400,8 +452,20 @@ export class HistoryStore {
         try {
           const stat = await fs.stat(lockPath);
           if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-            await fs.unlink(lockPath);
-            continue;
+            const pid = Number(await fs.readFile(lockPath, "utf8"));
+            let alive = Number.isInteger(pid) && pid > 0;
+            if (alive) {
+              try {
+                process.kill(pid, 0);
+              } catch (pidError) {
+                if ((pidError as NodeJS.ErrnoException).code === "ESRCH") alive = false;
+              }
+            }
+            if (!alive) {
+              const current = await fs.stat(lockPath);
+              if (current.ino === stat.ino) await fs.unlink(lockPath);
+              continue;
+            }
           }
         } catch (statError) {
           if ((statError as NodeJS.ErrnoException).code === "ENOENT") {
@@ -416,14 +480,18 @@ export class HistoryStore {
       }
     }
     try {
+      await handle.writeFile(String(process.pid), "utf8");
       return await action();
     } finally {
+      const owned = await handle.stat();
       await handle.close();
-      await fs.unlink(lockPath).catch((error: unknown) => {
+      const current = await fs.stat(lockPath).catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
           throw error;
         }
+        return undefined;
       });
+      if (current && current.ino === owned.ino) await fs.unlink(lockPath);
     }
   }
 
@@ -462,13 +530,9 @@ function isHistoryEvent(value: unknown): value is HistoryEvent {
     return false;
   }
   return (
-    typeof sample.totalDownBytes === "number" &&
-    Number.isFinite(sample.totalDownBytes) &&
-    sample.totalDownBytes >= 0 &&
-    typeof sample.totalUpBytes === "number" &&
-    Number.isFinite(sample.totalUpBytes) &&
-    sample.totalUpBytes >= 0 &&
     [
+      sample.totalDownBytes,
+      sample.totalUpBytes,
       sample.intervalMs,
       sample.rttMs,
       sample.jitterMs,

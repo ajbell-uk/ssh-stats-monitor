@@ -110,7 +110,7 @@ export class HistoryPanel {
         await panel.webview.postMessage({
           type: "snapshot",
           enabled: true,
-          events: [],
+          events: store.getEvents(),
           storageError: undefined,
         });
       } catch (error) {
