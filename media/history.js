@@ -206,6 +206,15 @@
 
   function drawChart(id, samples, selected, series) {
     const svg = document.getElementById(id);
+    // A metric with no readings in this range (e.g. retransmission on a platform that doesn't report it)
+    // gets no chart at all, rather than empty axes.
+    const hasData = samples.some((sample) => series.some(({ key }) => Number.isFinite(sample[key])));
+    const section = svg.closest(".chart-section");
+    if (section) section.hidden = !hasData;
+    if (!hasData) {
+      svg.replaceChildren();
+      return;
+    }
     // Charts fill whatever space the layout gives them, so they scale with the window and panel height.
     const width = Math.max(240, Math.round(svg.clientWidth || 800));
     const height = Math.max(90, Math.round(svg.clientHeight || (compact ? 130 : 220)));
