@@ -370,5 +370,12 @@ test("sqlite: samples without byte totals are persisted instead of rejected", { 
   assert.deepEqual(errors, []);
   assert.equal((await store.getStats()).rawEvents, 1);
   await store.dispose();
+
+  const reopened = open(directory);
+  await reopened.initialize();
+  const [restored] = reopened.getEvents();
+  assert.equal(Object.hasOwn(restored, "totalDownBytes"), false, "NULL stays unavailable, not zero");
+  assert.equal(Object.hasOwn(restored, "totalUpBytes"), false);
+  await reopened.dispose();
   await rm(directory, { recursive: true, force: true });
 });

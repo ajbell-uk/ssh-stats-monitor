@@ -627,13 +627,8 @@ function rowToEvent(row: Record<string, unknown>): HistoryEvent | undefined {
   if (row.kind !== "sample") {
     return undefined;
   }
-  const sample: HistorySample = {
-    kind: "sample",
-    ...base,
-    exact: row.exact === 1,
-    totalDownBytes: Number(row.total_down ?? 0),
-    totalUpBytes: Number(row.total_up ?? 0),
-  };
+  // Byte totals stay undefined when stored as NULL so "unavailable" is not mistaken for a real zero.
+  const sample = { kind: "sample", ...base, exact: row.exact === 1 } as HistorySample;
   const assign = (key: keyof HistorySample, value: unknown) => {
     if (typeof value === "number") {
       (sample as unknown as Record<string, unknown>)[key] = value;
@@ -642,6 +637,8 @@ function rowToEvent(row: Record<string, unknown>): HistoryEvent | undefined {
   if (row.counter_reset === 1) {
     sample.counterReset = true;
   }
+  assign("totalDownBytes", row.total_down);
+  assign("totalUpBytes", row.total_up);
   assign("intervalMs", row.interval_ms);
   assign("rttMs", row.rtt_ms);
   assign("jitterMs", row.jitter_ms);
