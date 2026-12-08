@@ -6,7 +6,7 @@ Live RTT, jitter, retransmission and up/down throughput for your **Remote-SSH se
 ◍ 137ms  ↓9.4Mbps  ↑240Kbps
 ```
 
-Hover for jitter, best-ever RTT, session retransmission rate, congestion window and retransmit timeout. Click for a full dump in the **SSH Stats** output channel. Run **SSH Stats: Show History** from the Command Palette to review retained samples. The item turns yellow, then red, as the link degrades.
+Hover for jitter, best-ever RTT, session retransmission rate, congestion window and retransmit timeout. Click it to open the **SSH Stats** panel at the bottom of the window (next to Terminal and Output), which shows live graphs of RTT/jitter, throughput and retransmission with the latest reading alongside. Run **SSH Stats: Show Connection Details** for a text dump in the **SSH Stats** output channel. Run **SSH Stats: Show History** from the Command Palette to review retained samples. The item turns yellow, then red, as the link degrades.
 
 ## What it measures
 
@@ -135,7 +135,7 @@ What none of them do is report **latency, jitter, retransmission and throughput 
 | [`src/history.ts`](src/history.ts) | History types, rollup helpers and the JSON Lines fallback store |
 | [`src/sqliteHistory.ts`](src/sqliteHistory.ts) | SQLite store with per-minute rollups for long-term history |
 | [`src/historyFactory.ts`](src/historyFactory.ts) | Picks SQLite or JSON storage from the runtime's capabilities |
-| [`src/historyPanel.ts`](src/historyPanel.ts) | Secure history webview panel |
+| [`src/historyPanel.ts`](src/historyPanel.ts) | Secure history webview, as an editor tab and as the compact bottom-panel view |
 | [`media/history.js`](media/history.js), [`media/history.css`](media/history.css) | Local charts and VS Code theme styling |
 | [`src/extension.ts`](src/extension.ts) | Polling, status bar item, history recording, commands |
 

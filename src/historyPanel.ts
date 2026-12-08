@@ -4,6 +4,8 @@ import { HistoryBackend, HistoryEvent } from "./history";
 
 export class HistoryPanel {
   private panel?: vscode.WebviewPanel;
+  // Every open webview (editor tab and bottom-panel view) receives the same live updates.
+  private readonly webviews = new Set<vscode.Webview>();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -28,34 +30,59 @@ export class HistoryPanel {
       }
     );
     this.panel = panel;
-    panel.webview.html = this.html(panel.webview);
+    this.attach(panel.webview, "tab");
     panel.onDidDispose(() => {
       this.panel = undefined;
+      this.webviews.delete(panel.webview);
     });
-    panel.webview.onDidReceiveMessage((message: unknown) => {
-      void this.handleMessage(panel, message);
+  }
+
+  /** Provider for the compact live-metrics view in VS Code's bottom panel area. */
+  viewProvider(): vscode.WebviewViewProvider {
+    return {
+      resolveWebviewView: (view) => {
+        view.webview.options = {
+          enableScripts: true,
+          localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "media")],
+        };
+        this.attach(view.webview, "view");
+        view.onDidDispose(() => this.webviews.delete(view.webview));
+      },
+    };
+  }
+
+  private attach(webview: vscode.Webview, mode: "tab" | "view"): void {
+    this.webviews.add(webview);
+    webview.html = this.html(webview, mode);
+    webview.onDidReceiveMessage((message: unknown) => {
+      void this.handleMessage(webview, message);
     });
+  }
+
+  private broadcast(message: unknown): void {
+    for (const webview of this.webviews) {
+      void webview.postMessage(message);
+    }
   }
 
   update(event: HistoryEvent, enabled: boolean, storageError?: string): void {
-    void this.panel?.webview.postMessage({ type: "event", event, enabled, storageError });
+    this.broadcast({ type: "event", event, enabled, storageError });
   }
 
   snapshot(events: HistoryEvent[], enabled: boolean, storageError?: string): void {
-    const panel = this.panel;
-    if (!panel) {
+    if (this.webviews.size === 0) {
       return;
     }
     // Snapshots follow prunes and setting changes, so always carry fresh storage totals.
     const stats = this.getStore()?.getStats().catch(() => undefined) ?? Promise.resolve(undefined);
-    void stats.then((current) => panel.webview.postMessage({ type: "snapshot", events, enabled, storageError, stats: current }));
+    void stats.then((current) => this.broadcast({ type: "snapshot", events, enabled, storageError, stats: current }));
   }
 
   status(enabled: boolean, storageError?: string): void {
-    void this.panel?.webview.postMessage({ type: "status", enabled, storageError });
+    this.broadcast({ type: "status", enabled, storageError });
   }
 
-  private async handleMessage(panel: vscode.WebviewPanel, message: unknown): Promise<void> {
+  private async handleMessage(webview: vscode.Webview, message: unknown): Promise<void> {
     if (!isMessage(message)) {
       this.reportError("Ignored an invalid message from the SSH history panel.");
       return;
@@ -64,7 +91,7 @@ export class HistoryPanel {
     if (message.type === "ready") {
       const store = this.getStore();
       if (!this.isEnabled() || !store) {
-        await panel.webview.postMessage({
+        await webview.postMessage({
           type: "snapshot",
           enabled: this.isEnabled(),
           events: [],
@@ -75,7 +102,7 @@ export class HistoryPanel {
       }
       try {
         const events = await store.refresh();
-        await panel.webview.postMessage({
+        await webview.postMessage({
           type: "snapshot",
           enabled: true,
           events,
@@ -85,7 +112,7 @@ export class HistoryPanel {
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error);
         this.reportError(details);
-        await panel.webview.postMessage({ type: "snapshot", enabled: true, events: [], storageError: details });
+        await webview.postMessage({ type: "snapshot", enabled: true, events: [], storageError: details });
       }
       return;
     }
@@ -95,7 +122,7 @@ export class HistoryPanel {
       if (this.isEnabled() && store) {
         const stats = await store.getStats().catch(() => undefined);
         if (stats) {
-          await panel.webview.postMessage({ type: "stats", stats });
+          await webview.postMessage({ type: "stats", stats });
         }
       }
       return;
@@ -109,7 +136,7 @@ export class HistoryPanel {
       }
       try {
         const result = await store.getRollups(rangeMs);
-        await panel.webview.postMessage({
+        await webview.postMessage({
           type: "rollups",
           range: message.range,
           bucketMs: result.bucketMs,
@@ -119,7 +146,7 @@ export class HistoryPanel {
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error);
         this.reportError(details);
-        await panel.webview.postMessage({ type: "storageError", message: details });
+        await webview.postMessage({ type: "storageError", message: details });
       }
       return;
     }
@@ -130,7 +157,7 @@ export class HistoryPanel {
       }
       const store = this.getStore();
       if (!store) {
-        await panel.webview.postMessage({
+        await webview.postMessage({
           type: "snapshot",
           enabled: true,
           events: [],
@@ -148,7 +175,7 @@ export class HistoryPanel {
       }
       try {
         await store.clear();
-        await panel.webview.postMessage({
+        await webview.postMessage({
           type: "snapshot",
           enabled: true,
           events: store.getEvents(),
@@ -158,12 +185,12 @@ export class HistoryPanel {
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error);
         this.reportError(details);
-        await panel.webview.postMessage({ type: "storageError", message: details });
+        await webview.postMessage({ type: "storageError", message: details });
       }
     }
   }
 
-  private html(webview: vscode.Webview): string {
+  private html(webview: vscode.Webview, mode: "tab" | "view"): string {
     const nonce = randomBytes(16).toString("base64");
     const script = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "media", "history.js"));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "media", "history.css"));
@@ -183,7 +210,7 @@ export class HistoryPanel {
   <link rel="stylesheet" href="${style}">
   <title>SSH Stats History</title>
 </head>
-<body>
+<body${mode === "view" ? ' class="compact"' : ""}>
   <main>
     <header>
       <h1>SSH Stats History</h1>
@@ -206,6 +233,7 @@ export class HistoryPanel {
       </label>
       <button id="clear" type="button" class="secondary" disabled>Clear History</button>
     </section>
+    <section id="live" class="live" aria-label="Latest reading" hidden></section>
     <p id="notice" role="status" aria-live="polite"></p>
     <p id="stats" class="footnote"></p>
     <section id="empty" class="empty" hidden>

@@ -17,7 +17,7 @@ let historyConfiguration: Promise<void> | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 1000);
-  item.command = "sshStats.showDetails";
+  item.command = "sshStats.showPanel";
   context.subscriptions.push(item);
 
   output = vscode.window.createOutputChannel("SSH Stats");
@@ -25,7 +25,13 @@ export async function activate(context: vscode.ExtensionContext) {
 
   historyPanel = new HistoryPanel(context, () => historyStore, () => cfg("history.enabled", true), reportHistoryError);
   context.subscriptions.push(
-    vscode.commands.registerCommand("sshStats.showHistory", () => historyPanel?.open())
+    vscode.commands.registerCommand("sshStats.showHistory", () => historyPanel?.open()),
+    vscode.commands.registerCommand("sshStats.showPanel", () =>
+      vscode.commands.executeCommand("sshStats.livePanel.focus")
+    ),
+    vscode.window.registerWebviewViewProvider("sshStats.livePanel", historyPanel.viewProvider(), {
+      webviewOptions: { retainContextWhenHidden: true },
+    })
   );
 
   context.subscriptions.push(
@@ -189,7 +195,7 @@ function tooltip(r: Reading): vscode.MarkdownString {
         `belong to another session._\n`
     );
   }
-  md.appendMarkdown(`\nClick for full details.`);
+  md.appendMarkdown(`\nClick to open the live metrics panel.`);
   return md;
 }
 

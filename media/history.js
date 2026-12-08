@@ -13,6 +13,55 @@
   const empty = document.getElementById("empty");
   const charts = document.getElementById("charts");
   const statsLine = document.getElementById("stats");
+  const live = document.getElementById("live");
+  const compact = document.body.classList.contains("compact");
+
+  function formatRate(bytesPerSecond) {
+    if (!Number.isFinite(bytesPerSecond)) return "—";
+    const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+    let value = bytesPerSecond;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return `${unit > 0 && value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+  }
+
+  // Latest raw reading as a tile strip; only shown in the compact bottom-panel view.
+  function renderLive() {
+    if (!compact) return;
+    let latest;
+    for (let i = state.events.length - 1; i >= 0; i--) {
+      if (state.events[i].kind === "sample") {
+        latest = state.events[i];
+        break;
+      }
+    }
+    live.hidden = !latest;
+    if (!latest) return;
+    const tiles = [
+      ["RTT", Number.isFinite(latest.rttMs) ? `${formatNumber(latest.rttMs)} ms` : "—", "rtt"],
+      ["Jitter", Number.isFinite(latest.jitterMs) ? `${formatNumber(latest.jitterMs)} ms` : "—", "jitter"],
+      ["Download", formatRate(latest.downBps), "down"],
+      ["Upload", formatRate(latest.upBps), "up"],
+      ["Retrans", Number.isFinite(latest.retransmissionPct) ? `${formatNumber(latest.retransmissionPct)}%` : "—", "retrans"],
+    ];
+    live.replaceChildren(
+      ...tiles.map(([label, value, className]) => {
+        const tile = document.createElement("div");
+        tile.className = `tile ${className}`;
+        const name = document.createElement("span");
+        name.className = "tile-label";
+        name.textContent = label;
+        const figure = document.createElement("strong");
+        figure.textContent = value;
+        tile.append(name, figure);
+        return tile;
+      })
+    );
+    live.title = `Latest reading ${formatTimestamp(latest.timestamp)}`;
+  }
 
   function isRollupRange() {
     return rollupRanges.has(range.value);
@@ -97,6 +146,7 @@
   }
 
   function render() {
+    renderLive();
     const selected = selectedEvents();
     const samples = selected.filter((event) => event.kind === "sample");
     const hasGap = selected.some((event) => event.kind === "gap");
@@ -150,7 +200,7 @@
   function drawChart(id, samples, selected, series) {
     const svg = document.getElementById(id);
     const width = Math.max(300, svg.clientWidth || 800);
-    const height = 220;
+    const height = compact ? 130 : 220;
     const pad = { top: 12, right: 12, bottom: 30, left: 48 };
     const plotWidth = width - pad.left - pad.right;
     const plotHeight = height - pad.top - pad.bottom;

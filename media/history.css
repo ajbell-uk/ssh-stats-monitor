@@ -350,3 +350,142 @@ svg {
 .estimated.peak {
   display: none;
 }
+
+/* Compact layout for the bottom panel view: short, wide, charts side by side. */
+.live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 2px 0 8px;
+}
+
+.live[hidden] {
+  display: none;
+}
+
+.tile {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tile-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tile strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile.rtt strong { color: var(--rtt); }
+.tile.jitter strong { color: var(--jitter); }
+.tile.down strong { color: var(--down); }
+.tile.up strong { color: var(--up); }
+.tile.retrans strong { color: var(--retrans); }
+
+body.compact {
+  padding: 6px 12px 8px;
+  background: var(--vscode-panel-background, var(--surface));
+}
+
+/* One toolbar row (filters left, latest reading right), then the charts. */
+body.compact main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 24px;
+  align-items: center;
+  width: 100%;
+}
+
+body.compact main > * {
+  grid-column: 1 / -1;
+}
+
+body.compact header,
+body.compact .summary,
+body.compact #charts .footnote,
+body.compact #stats,
+body.compact #clear {
+  display: none;
+}
+
+body.compact .controls {
+  grid-column: 1;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 4px;
+}
+
+body.compact label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+body.compact select {
+  min-height: 24px;
+  padding: 1px 6px;
+}
+
+body.compact .live {
+  grid-column: 2;
+  justify-content: flex-end;
+  padding: 0 0 4px;
+}
+
+body.compact #notice {
+  min-height: 0;
+  margin: 0;
+}
+
+body.compact #notice:empty {
+  display: none;
+}
+
+body.compact #charts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 20px;
+}
+
+body.compact #charts[hidden] {
+  display: none;
+}
+
+body.compact .chart-section {
+  padding: 2px 0 0;
+  border-top: 0;
+}
+
+body.compact .chart-heading h2 {
+  margin-bottom: 0;
+  font-size: 12px;
+}
+
+body.compact .legend {
+  margin-bottom: 0;
+}
+
+body.compact svg {
+  height: 130px;
+}
+
+@media (max-width: 760px) {
+  body.compact main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body.compact .controls,
+  body.compact .live {
+    grid-column: 1;
+    justify-content: flex-start;
+  }
+
+  body.compact #charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

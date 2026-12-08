@@ -80,8 +80,30 @@
       {
         "command": "sshStats.showHistory",
         "title": "SSH Stats: Show History"
+      },
+      {
+        "command": "sshStats.showPanel",
+        "title": "SSH Stats: Show Live Metrics Panel"
       }
     ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "sshStats",
+          "title": "SSH Stats",
+          "icon": "media/panel-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "sshStats": [
+        {
+          "type": "webview",
+          "id": "sshStats.livePanel",
+          "name": "Metrics"
+        }
+      ]
+    },
     "configuration": {
       "title": "SSH Stats Monitor",
       "properties": {
