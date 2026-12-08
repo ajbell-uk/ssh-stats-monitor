@@ -139,6 +139,9 @@
           ]
         },
         {
+          "exec": "mkdir -p dist/vsix"
+        },
+        {
           "exec": "vsce package --no-dependencies --out dist/vsix/"
         }
       ]

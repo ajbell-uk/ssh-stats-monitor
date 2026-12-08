@@ -87,6 +87,7 @@ project.addFields({
 
 project.compileTask.exec("tsc -p ./");
 // `package` (run by `build` and by the release workflow) emits the installable extension.
+project.packageTask.exec("mkdir -p dist/vsix");
 project.packageTask.exec("vsce package --no-dependencies --out dist/vsix/");
 project.testTask.exec("node --test");
 project.addScripts({
