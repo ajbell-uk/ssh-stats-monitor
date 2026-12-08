@@ -9,6 +9,7 @@ scripts/**
 tsconfig.json
 *.tsbuildinfo
 node_modules/**
+dist/**
 out/**/*.map
 *.vsix
 package-lock.json

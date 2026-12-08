@@ -7,23 +7,30 @@
   },
   "scripts": {
     "build": "projen build",
+    "bump": "projen bump",
+    "bump:releasable-commits": "projen bump:releasable-commits",
     "compile": "tsc -p ./",
     "default": "projen default",
     "eject": "projen eject",
-    "package": "npm run compile && vsce package --no-dependencies",
+    "package": "projen package",
     "post-compile": "projen post-compile",
     "pre-compile": "projen pre-compile",
+    "release": "projen release",
     "test": "npm run compile && node --test",
+    "unbump": "projen unbump",
     "projen": "projen",
     "watch": "tsc -watch -p ./",
-    "deploy": "npm run package && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1"
+    "vsix": "npm run compile && node -e \"require('fs').mkdirSync('dist/vsix',{recursive:true})\" && vsce package --no-dependencies --out dist/vsix/",
+    "deploy": "npm run vsix && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1"
   },
   "author": "Nick Chernuha",
   "devDependencies": {
     "@types/node": "^18.19.0",
     "@types/vscode": "^1.75.0",
     "@vscode/vsce": "4.1.1",
+    "commit-and-tag-version": "^13",
     "constructs": "^10.0.0",
+    "conventional-changelog-conventionalcommits": "10.4.0",
     "projen": "0.105.15",
     "typescript": "^5.4.0"
   },
@@ -48,7 +55,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "version": "0.1.0",
+  "version": "0.0.0",
   "bugs": {
     "url": "https://github.com/NikolayChernuha/ssh-stats-monitor/issues"
   },
