@@ -22,7 +22,7 @@ const project = new javascript.NodeProject({
   pullRequestTemplate: false,
   npmignoreEnabled: false,
   jest: false,
-  gitignore: ["out/", "*.vsix", "*.tsbuildinfo", ".vscode-test/"],
+  gitignore: ["out/", "/dist/", "*.vsix", "*.tsbuildinfo", ".vscode-test/"],
 });
 
 project.addFields({

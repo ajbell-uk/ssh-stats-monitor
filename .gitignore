@@ -27,6 +27,7 @@ jspm_packages/
 .yarn-integrity
 .cache
 out/
+/dist/
 *.vsix
 *.tsbuildinfo
 .vscode-test/
