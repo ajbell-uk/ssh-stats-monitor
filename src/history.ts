@@ -86,7 +86,150 @@ function assignIfDefined<K extends keyof HistorySample>(
   }
 }
 
-export class HistoryStore {
+export interface RollupPoint {
+  timestamp: number;
+  samples: number;
+  gaps: number;
+  resets: number;
+  /** Number of samples that carried each metric; averages are over these, not over `samples`. */
+  rttN: number;
+  jitterN: number;
+  downN: number;
+  upN: number;
+  retransN: number;
+  rttAvg?: number;
+  rttMin?: number;
+  rttMax?: number;
+  jitterAvg?: number;
+  jitterMax?: number;
+  downAvg?: number;
+  downMax?: number;
+  upAvg?: number;
+  upMax?: number;
+  retransAvg?: number;
+  retransMax?: number;
+}
+
+export interface RollupResult {
+  bucketMs: number;
+  points: RollupPoint[];
+}
+
+export interface HistoryStats {
+  backend: "sqlite" | "json";
+  rawEvents: number;
+  rollupBuckets: number;
+  oldestTimestamp?: number;
+  bytes?: number;
+}
+
+/** The storage surface the extension and history panel depend on. */
+export interface HistoryBackend {
+  readonly kind: "sqlite" | "json";
+  initialize(): Promise<void>;
+  isInitialized(): boolean;
+  setLimits(retentionHours: number, maxSamples: number, rollupRetentionDays?: number): void;
+  record(event: HistoryEvent): HistoryEvent;
+  getEvents(): HistoryEvent[];
+  getStorageError(): string | undefined;
+  refresh(): Promise<HistoryEvent[]>;
+  /** Rollups covering the last `rangeMs` milliseconds (Infinity for everything retained). */
+  getRollups(rangeMs: number): Promise<RollupResult>;
+  getStats(): Promise<HistoryStats>;
+  clear(): Promise<void>;
+  flush(): Promise<void>;
+  dispose(): Promise<void>;
+}
+
+export const ROLLUP_MIN_BUCKET_MS = 60_000;
+const ROLLUP_TARGET_POINTS = 700;
+
+/** Smallest whole-minute bucket that keeps a span at or under roughly 700 chart points. */
+export function rollupBucketMs(spanMs: number): number {
+  const minutes = Math.ceil(Math.max(0, spanMs) / ROLLUP_TARGET_POINTS / ROLLUP_MIN_BUCKET_MS);
+  return Math.max(1, minutes) * ROLLUP_MIN_BUCKET_MS;
+}
+
+/** Builds rollup points from raw events; used by the JSON backend, which keeps no persistent rollups. */
+export function rollupFromEvents(events: HistoryEvent[], sinceMs: number, bucketMs: number): RollupPoint[] {
+  interface Acc {
+    point: RollupPoint;
+    sums: Record<"rtt" | "jitter" | "down" | "up" | "retrans", { n: number; sum: number }>;
+  }
+  const buckets = new Map<number, Acc>();
+  const fold = (acc: Acc, key: keyof Acc["sums"], value: number | undefined): void => {
+    if (value !== undefined) {
+      acc.sums[key].n++;
+      acc.sums[key].sum += value;
+    }
+  };
+  const maxOf = (current: number | undefined, value: number | undefined) =>
+    value === undefined ? current : current === undefined ? value : Math.max(current, value);
+  const minOf = (current: number | undefined, value: number | undefined) =>
+    value === undefined ? current : current === undefined ? value : Math.min(current, value);
+
+  for (const event of events) {
+    if (event.timestamp < sinceMs) {
+      continue;
+    }
+    const bucket = Math.floor(event.timestamp / bucketMs) * bucketMs;
+    let acc = buckets.get(bucket);
+    if (!acc) {
+      acc = {
+        point: { timestamp: bucket, samples: 0, gaps: 0, resets: 0, rttN: 0, jitterN: 0, downN: 0, upN: 0, retransN: 0 },
+        sums: {
+          rtt: { n: 0, sum: 0 },
+          jitter: { n: 0, sum: 0 },
+          down: { n: 0, sum: 0 },
+          up: { n: 0, sum: 0 },
+          retrans: { n: 0, sum: 0 },
+        },
+      };
+      buckets.set(bucket, acc);
+    }
+    if (event.kind === "gap") {
+      acc.point.gaps++;
+      continue;
+    }
+    acc.point.samples++;
+    if (event.counterReset) {
+      acc.point.resets++;
+    }
+    fold(acc, "rtt", event.rttMs);
+    fold(acc, "jitter", event.jitterMs);
+    fold(acc, "down", event.downBps);
+    fold(acc, "up", event.upBps);
+    fold(acc, "retrans", event.retransmissionPct);
+    acc.point.rttMin = minOf(acc.point.rttMin, event.rttMs);
+    acc.point.rttMax = maxOf(acc.point.rttMax, event.rttMs);
+    acc.point.jitterMax = maxOf(acc.point.jitterMax, event.jitterMs);
+    acc.point.downMax = maxOf(acc.point.downMax, event.downBps);
+    acc.point.upMax = maxOf(acc.point.upMax, event.upBps);
+    acc.point.retransMax = maxOf(acc.point.retransMax, event.retransmissionPct);
+  }
+
+  return [...buckets.values()]
+    .sort((a, b) => a.point.timestamp - b.point.timestamp)
+    .map(({ point, sums }) => {
+      const avg = (key: keyof Acc["sums"]) => (sums[key].n ? sums[key].sum / sums[key].n : undefined);
+      return {
+        ...point,
+        rttN: sums.rtt.n,
+        jitterN: sums.jitter.n,
+        downN: sums.down.n,
+        upN: sums.up.n,
+        retransN: sums.retrans.n,
+        rttAvg: avg("rtt"),
+        jitterAvg: avg("jitter"),
+        downAvg: avg("down"),
+        upAvg: avg("up"),
+        retransAvg: avg("retrans"),
+      };
+    });
+}
+
+export class HistoryStore implements HistoryBackend {
+  readonly kind = "json" as const;
   private readonly instanceId = randomUUID();
   private events: HistoryEvent[] = [];
   private pending: HistoryEvent[] = [];
@@ -158,7 +301,7 @@ export class HistoryStore {
     return this.initialized;
   }
 
-  setLimits(retentionHours: number, maxSamples: number): void {
+  setLimits(retentionHours: number, maxSamples: number, _rollupRetentionDays?: number): void {
     this.retentionHours = normalizePositive(retentionHours, 24);
     this.maxSamples = normalizeMaxSamples(maxSamples);
     void this.prune().catch((error: unknown) => this.reportError(error));
@@ -195,6 +338,23 @@ export class HistoryStore {
 
   getStorageError(): string | undefined {
     return this.storageError;
+  }
+
+  async getRollups(rangeMs: number): Promise<RollupResult> {
+    const events = this.events;
+    const now = Date.now();
+    const since = Number.isFinite(rangeMs) ? now - rangeMs : (events[0]?.timestamp ?? now);
+    const bucketMs = rollupBucketMs(now - since);
+    return { bucketMs, points: rollupFromEvents(events, since, bucketMs) };
+  }
+
+  async getStats(): Promise<HistoryStats> {
+    return {
+      backend: "json",
+      rawEvents: this.events.length,
+      rollupBuckets: 0,
+      oldestTimestamp: this.events[0]?.timestamp,
+    };
   }
 
   async refresh(): Promise<HistoryEvent[]> {
@@ -502,7 +662,7 @@ export class HistoryStore {
   }
 }
 
-function isHistoryEvent(value: unknown): value is HistoryEvent {
+export function isHistoryEvent(value: unknown): value is HistoryEvent {
   if (!value || typeof value !== "object") {
     return false;
   }

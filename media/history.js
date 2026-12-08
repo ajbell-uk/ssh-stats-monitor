@@ -1,6 +1,8 @@
 (() => {
   const vscode = acquireVsCodeApi();
-  const state = { events: [], enabled: true, storageError: undefined };
+  const state = { events: [], enabled: true, storageError: undefined, stats: undefined, rollups: undefined };
+  const rollupRanges = new Set(["7d", "28d", "all"]);
+  let rollupTimer;
   const maxPanelEvents = 1_000_000;
   let summaryKey = "";
   let summaryAt = 0;
@@ -10,10 +12,118 @@
   const notice = document.getElementById("notice");
   const empty = document.getElementById("empty");
   const charts = document.getElementById("charts");
+  const statsLine = document.getElementById("stats");
+  const live = document.getElementById("live");
+  const compact = document.body.classList.contains("compact");
+
+  function formatRate(bytesPerSecond) {
+    if (!Number.isFinite(bytesPerSecond)) return "—";
+    const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+    let value = bytesPerSecond;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return `${unit > 0 && value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+  }
+
+  // Latest raw reading as a tile strip; only shown in the compact bottom-panel view.
+  function renderLive() {
+    if (!compact) return;
+    let latest;
+    for (let i = state.events.length - 1; i >= 0; i--) {
+      if (state.events[i].kind === "sample") {
+        latest = state.events[i];
+        break;
+      }
+    }
+    live.hidden = !latest;
+    if (!latest) return;
+    const tiles = [
+      ["RTT", Number.isFinite(latest.rttMs) ? `${formatNumber(latest.rttMs)} ms` : "—", "rtt"],
+      ["Jitter", Number.isFinite(latest.jitterMs) ? `${formatNumber(latest.jitterMs)} ms` : "—", "jitter"],
+      ["Download", formatRate(latest.downBps), "down"],
+      ["Upload", formatRate(latest.upBps), "up"],
+      ["Retrans", Number.isFinite(latest.retransmissionPct) ? `${formatNumber(latest.retransmissionPct)}%` : "—", "retrans"],
+    ];
+    live.replaceChildren(
+      ...tiles.map(([label, value, className]) => {
+        const tile = document.createElement("div");
+        tile.className = `tile ${className}`;
+        const name = document.createElement("span");
+        name.className = "tile-label";
+        name.textContent = label;
+        const figure = document.createElement("strong");
+        figure.textContent = value;
+        tile.append(name, figure);
+        return tile;
+      })
+    );
+    live.title = `Latest reading ${formatTimestamp(latest.timestamp)}`;
+  }
+
+  function isRollupRange() {
+    return rollupRanges.has(range.value);
+  }
+
+  // Rollup points become sample-shaped records so the raw-sample chart code can draw them unchanged.
+  function rollupEvents() {
+    const data = state.rollups;
+    if (!data || data.range !== range.value) return [];
+    const events = [];
+    let previous;
+    for (const point of data.points) {
+      // Gaps recorded inside a bucket (polling errors, missing sockets) stay visible, including gap-only buckets.
+      if (point.gaps > 0) {
+        events.push({ kind: "gap", timestamp: point.timestamp, sessionId: "rollup", segmentId: "rollup", reason: "no-socket" });
+      }
+      if (point.samples === 0) continue;
+      if (previous !== undefined && point.timestamp - previous > data.bucketMs * 3) {
+        events.push({ kind: "gap", timestamp: previous + data.bucketMs, sessionId: "rollup", segmentId: "rollup", reason: "no-socket" });
+      }
+      previous = point.timestamp;
+      events.push({
+        kind: "sample", timestamp: point.timestamp, sessionId: "rollup", segmentId: "rollup", exact: true,
+        rttN: point.rttN, jitterN: point.jitterN, downN: point.downN, upN: point.upN, retransN: point.retransN,
+        rttMs: point.rttAvg, rttPeak: point.rttMax, rttMin: point.rttMin,
+        jitterMs: point.jitterAvg, jitterPeak: point.jitterMax,
+        downBps: point.downAvg, downPeak: point.downMax,
+        upBps: point.upAvg, upPeak: point.upMax,
+        retransmissionPct: point.retransAvg, retransmissionPeak: point.retransMax,
+      });
+    }
+    return events;
+  }
+
+  function requestRollups() {
+    clearTimeout(rollupTimer);
+    if (!isRollupRange()) return;
+    vscode.postMessage({ type: "loadRollups", range: range.value });
+    rollupTimer = setTimeout(requestRollups, 60_000);
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes)) return "";
+    return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+  }
+
+  function renderStats() {
+    const stats = state.stats;
+    if (!stats) {
+      statsLine.textContent = "";
+      return;
+    }
+    const oldest = stats.oldestTimestamp !== undefined ? ` Oldest retained: ${formatTimestamp(stats.oldestTimestamp)}.` : "";
+    statsLine.textContent = stats.backend === "sqlite"
+      ? `Storage: SQLite — ${stats.rawEvents.toLocaleString()} raw events, ${stats.rollupBuckets.toLocaleString()} minute rollups, ${formatBytes(stats.bytes)}.${oldest}`
+      : "Storage: JSON fallback — only raw samples are kept, so ranges beyond the raw retention window are unavailable. The SSH Stats output channel says why SQLite was not used.";
+  }
 
   function selectedEvents() {
+    if (isRollupRange()) return rollupEvents();
     const now = Date.now();
-    const rangeMs = { "15m": 15 * 60_000, "1h": 60 * 60_000, "6h": 6 * 60 * 60_000, all: Infinity }[
+    const rangeMs = { "15m": 15 * 60_000, "1h": 60 * 60_000, "6h": 6 * 60 * 60_000, "24h": 24 * 60 * 60_000 }[
       range.value
     ];
     const selectedSession = session.value;
@@ -36,16 +146,24 @@
   }
 
   function render() {
+    renderLive();
     const selected = selectedEvents();
     const samples = selected.filter((event) => event.kind === "sample");
     const hasGap = selected.some((event) => event.kind === "gap");
-    clear.disabled = !state.enabled || state.events.length === 0;
+    const rollupMode = isRollupRange();
+    session.disabled = rollupMode;
+    clear.disabled = !state.enabled || (state.events.length === 0 && !(state.stats && state.stats.rollupBuckets > 0));
+    renderStats();
     notice.textContent = !state.enabled
       ? "History recording is disabled in Settings."
       : state.storageError
         ? `History storage error: ${state.storageError}. Live monitoring continues.`
-        : state.events.length === 0
+        : rollupMode && !state.rollups
+          ? "Loading rollups…"
+          : !rollupMode && state.events.length === 0
           ? "Waiting for SSH metric samples."
+          : rollupMode
+          ? "Rollup view: lines show the per-bucket average and dashed lines the per-bucket maximum, across all sessions."
           : hasGap
             ? "Gaps in the charts indicate a disconnect or polling error."
             : "";
@@ -53,20 +171,27 @@
     charts.hidden = samples.length === 0;
     if (samples.length === 0) return;
 
-    drawChart("rtt-chart", samples, selected, [
-      { key: "rttMs", className: "rtt", label: "RTT", unit: " ms" },
-      { key: "jitterMs", className: "jitter", label: "Jitter", unit: " ms" },
-    ]);
-    drawChart("rate-chart", samples, selected, [
-      { key: "downBps", className: "down", label: "Download", unit: " B/s" },
-      { key: "upBps", className: "up", label: "Upload", unit: " B/s" },
-    ]);
-    drawChart("retrans-chart", samples, selected, [
-      { key: "retransmissionPct", className: "retrans", label: "Retransmission", unit: "%" },
-    ]);
+    const withPeaks = (series) => rollupMode
+      ? series.flatMap((item) => [
+          item,
+          { key: item.peakKey, className: `${item.className} peak`, label: `${item.label} (max)`, unit: item.unit },
+        ])
+      : series;
+    drawChart("rtt-chart", samples, selected, withPeaks([
+      { key: "rttMs", peakKey: "rttPeak", className: "rtt", label: "RTT", unit: " ms" },
+      { key: "jitterMs", peakKey: "jitterPeak", className: "jitter", label: "Jitter", unit: " ms" },
+    ]));
+    drawChart("rate-chart", samples, selected, withPeaks([
+      { key: "downBps", peakKey: "downPeak", className: "down", label: "Download", unit: " B/s" },
+      { key: "upBps", peakKey: "upPeak", className: "up", label: "Upload", unit: " B/s" },
+    ]));
+    drawChart("retrans-chart", samples, selected, withPeaks([
+      { key: "retransmissionPct", peakKey: "retransmissionPeak", className: "retrans", label: "Retransmission", unit: "%" },
+    ]));
     const nextSummaryKey = `${range.value}/${session.value}`;
     if (nextSummaryKey !== summaryKey || Date.now() - summaryAt >= 10_000) {
-      renderSummary(samples);
+      if (rollupMode) renderRollupSummary(samples);
+      else renderSummary(samples);
       summaryKey = nextSummaryKey;
       summaryAt = Date.now();
     }
@@ -75,7 +200,7 @@
   function drawChart(id, samples, selected, series) {
     const svg = document.getElementById(id);
     const width = Math.max(300, svg.clientWidth || 800);
-    const height = 220;
+    const height = compact ? 130 : 220;
     const pad = { top: 12, right: 12, bottom: 30, left: 48 };
     const plotWidth = width - pad.left - pad.right;
     const plotHeight = height - pad.top - pad.bottom;
@@ -213,6 +338,39 @@
     document.getElementById("summary-content").replaceChildren(table);
   }
 
+  // p95 cannot be recovered from rollups, so it is shown as unavailable.
+  function renderRollupSummary(samples) {
+    const metrics = [
+      ["RTT", "rttMs", "rttPeak", " ms", "rttMin", "rttN"],
+      ["Download", "downBps", "downPeak", " B/s", undefined, "downN"],
+      ["Upload", "upBps", "upPeak", " B/s", undefined, "upN"],
+      ["Retransmission", "retransmissionPct", "retransmissionPeak", "%", undefined, "retransN"],
+    ];
+    const table = document.createElement("table");
+    table.innerHTML = "<thead><tr><th>Metric</th><th>Min</th><th>Avg (weighted)</th><th>Max</th><th>p95</th></tr></thead>";
+    const body = document.createElement("tbody");
+    for (const [label, key, peakKey, unit, minKey, countKey] of metrics) {
+      // Weight by the samples that actually carried this metric, matching how each bucket average was computed.
+      const withValue = samples.filter((sample) => Number.isFinite(sample[key]) && sample[countKey] > 0);
+      const weight = withValue.reduce((sum, sample) => sum + sample[countKey], 0);
+      const avg = weight ? withValue.reduce((sum, sample) => sum + sample[key] * sample[countKey], 0) / weight : undefined;
+      const peaks = samples.map((sample) => sample[peakKey]).filter((value) => Number.isFinite(value));
+      const mins = minKey ? samples.map((sample) => sample[minKey]).filter((value) => Number.isFinite(value)) : [];
+      const cells = [
+        mins.length ? Math.min(...mins) : undefined,
+        avg,
+        peaks.length ? Math.max(...peaks) : undefined,
+        undefined,
+      ];
+      const row = document.createElement("tr");
+      row.append(cell(label));
+      for (const value of cells) row.append(cell(value === undefined ? "—" : `${formatNumber(value)}${unit}`));
+      body.append(row);
+    }
+    table.append(body);
+    document.getElementById("summary-content").replaceChildren(table);
+  }
+
   function cell(text) {
     const td = document.createElement("td");
     td.textContent = text;
@@ -255,9 +413,13 @@
       state.events = message.events;
       state.enabled = message.enabled === true;
       state.storageError = typeof message.storageError === "string" ? message.storageError : undefined;
+      if (message.stats) state.stats = message.stats;
+      // A snapshot can follow a clear or a prune, so cached rollups may be stale.
+      state.rollups = undefined;
       summaryAt = 0;
       refreshSessions();
       render();
+      requestRollups();
     } else if (message.type === "event" && message.event && typeof message.event.timestamp === "number") {
       const entry = message.event;
       if (!state.events.some((item) => item.eventId === entry.eventId)) {
@@ -267,6 +429,14 @@
       state.enabled = message.enabled === true;
       state.storageError = typeof message.storageError === "string" ? message.storageError : undefined;
       refreshSessions();
+      if (!isRollupRange()) render();
+    } else if (message.type === "stats" && message.stats) {
+      state.stats = message.stats;
+      renderStats();
+    } else if (message.type === "rollups" && Array.isArray(message.points)) {
+      state.rollups = { range: message.range, bucketMs: message.bucketMs, points: message.points };
+      if (message.stats) state.stats = message.stats;
+      summaryAt = 0;
       render();
     } else if (message.type === "status") {
       state.enabled = message.enabled === true;
@@ -278,9 +448,17 @@
     }
   });
 
-  range.addEventListener("change", render);
+  range.addEventListener("change", () => {
+    summaryAt = 0;
+    render();
+    requestRollups();
+  });
   session.addEventListener("change", render);
   clear.addEventListener("click", () => vscode.postMessage({ type: "clearHistory" }));
   window.addEventListener("resize", render);
+  // Raw-range updates arrive one event at a time, so refresh the storage totals periodically.
+  setInterval(() => {
+    if (document.visibilityState === "visible" && state.enabled) vscode.postMessage({ type: "loadStats" });
+  }, 30_000);
   vscode.postMessage({ type: "ready" });
 })();
