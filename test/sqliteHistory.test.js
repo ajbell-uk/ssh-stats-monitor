@@ -3,6 +3,7 @@ const { mkdtemp, readdir, rm, writeFile } = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { HistoryStore, rollupBucketMs, sampleFromReading } = require("../out/history.js");
 const { createHistoryStore, sqliteAvailable } = require("../out/historyFactory.js");
@@ -377,5 +378,38 @@ test("sqlite: samples without byte totals are persisted instead of rejected", { 
   assert.equal(Object.hasOwn(restored, "totalDownBytes"), false, "NULL stays unavailable, not zero");
   assert.equal(Object.hasOwn(restored, "totalUpBytes"), false);
   await reopened.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("sqlite: a legacy file that cannot be removed does not fail initialization", { skip }, async (t) => {
+  const directory = await temporaryDirectory();
+  const sessions = [randomUUID(), randomUUID()];
+  for (const sessionId of sessions) {
+    await writeFile(path.join(directory, `${sessionId}.jsonl`), `${JSON.stringify(sample(sessionId, Date.now() - 1000))}\n`, "utf8");
+  }
+  const realUnlink = fs.unlinkSync;
+  let calls = 0;
+  t.mock.method(fs, "unlinkSync", (target) => {
+    if (++calls === 2) {
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    }
+    return realUnlink(target);
+  });
+  const errors = [];
+  const store = open(directory, { onError: (message) => errors.push(message) });
+  await store.initialize();
+  assert.equal(store.isInitialized(), true, "initialization still succeeds, so there is no JSON fallback");
+  assert.equal(store.getEvents().length, 2, "both files' records are in SQLite");
+  assert.equal(errors.length, 1);
+  const remaining = (await readdir(directory)).filter((name) => name.endsWith(".jsonl"));
+  assert.equal(remaining.length, 1);
+  await store.dispose();
+
+  t.mock.restoreAll();
+  const next = open(directory);
+  await next.initialize();
+  assert.equal(next.getEvents().length, 2, "the leftover file is re-imported without duplicates");
+  assert.equal((await readdir(directory)).some((name) => name.endsWith(".jsonl")), false);
+  await next.dispose();
   await rm(directory, { recursive: true, force: true });
 });

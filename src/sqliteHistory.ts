@@ -155,9 +155,11 @@ export class SqliteHistoryStore implements HistoryBackend {
       if (this.disposed) {
         return;
       }
-      this.removeLegacyFiles(legacyFiles);
       this.initialized = true;
       this.storageError = undefined;
+      // Cleanup comes last and can never fail initialization: the data is already in SQLite, so falling
+      // back to JSON here would strand it. Files that cannot be removed are simply re-imported next start.
+      this.removeLegacyFiles(legacyFiles);
       this.onPruned(this.getEvents());
       this.timer = setInterval(() => this.flushNow(), FLUSH_INTERVAL_MS);
       this.timer.unref();
@@ -557,7 +559,7 @@ export class SqliteHistoryStore implements HistoryBackend {
         fs.unlinkSync(path.join(this.directory, file));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
+          this.reportError(error);
         }
       }
     }
