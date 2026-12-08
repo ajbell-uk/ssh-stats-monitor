@@ -252,6 +252,9 @@
       svg.append(marker);
     }
 
+    // Auto decides once per chart from the whole range, so short segments after a gap don't sprout markers
+    // while the dense lines beside them have none.
+    const autoMarkers = samples.length <= 40;
     for (const item of series) {
       const bySession = new Map();
       for (const sample of samples) {
@@ -289,7 +292,7 @@
           svg.append(svgElement("path", { d, class: `series ${item.className}` }));
           // Markers only help when readings are sparse; on dense lines they just blur into a thick stroke.
           // Hovering any chart shows exact values instead.
-          const radius = marker.value === "auto" ? (line.length <= 40 ? 2.5 : 0) : markerRadius[marker.value] || 0;
+          const radius = marker.value === "auto" ? (autoMarkers ? 2.5 : 0) : markerRadius[marker.value] || 0;
           if (radius > 0) {
             for (const point of line) {
               const markerClass = point.sample.exact ? `datapoint ${item.className}` : `estimated ${item.className}`;
