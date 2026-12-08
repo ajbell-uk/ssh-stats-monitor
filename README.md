@@ -83,7 +83,27 @@ Storage failures are reported in the **SSH Stats** output channel and do not sto
 
 ## Install
 
-Not on the Marketplace. Build the `.vsix` and install it **on the remote host**:
+Not on the Marketplace. Install the `.vsix` **on the remote host**, either from a GitHub release (below) or by building it yourself.
+
+### From GitHub Releases
+
+1. Open the [Releases page](https://github.com/ajbell-uk/ssh-stats-monitor/releases) and download the `.vsix` attached to the latest release.
+2. Connect to your remote host in VS Code (Remote-SSH).
+3. Open the Command Palette and run **Extensions: Install from VSIX...**, then pick the downloaded file. While connected to a remote window this installs it on the remote host, which is where the extension needs to run. (The Extensions view's `...` menu has the same **Install from VSIX...** entry.)
+4. Run **Developer: Reload Window**.
+
+To install from a terminal on the remote host instead, download the `.vsix` there and use the remote's own CLI:
+
+```sh
+gh release download --repo ajbell-uk/ssh-stats-monitor --pattern '*.vsix'
+~/.vscode-server/cli/servers/Stable-*/server/bin/code-server --install-extension ./ssh-stats-monitor-*.vsix
+```
+
+Check that the extension shows up under **SSH: <host>** in the Extensions view, not just under Local.
+
+### Build from source
+
+Build the `.vsix` and install it **on the remote host**:
 
 ```sh
 npm ci
