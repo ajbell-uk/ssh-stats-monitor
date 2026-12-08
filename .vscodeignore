@@ -1,0 +1,14 @@
+.github/**
+.projen/**
+.projenrc.js
+.gitattributes
+.gitignore
+src/**
+test/**
+scripts/**
+tsconfig.json
+*.tsbuildinfo
+node_modules/**
+out/**/*.map
+*.vsix
+package-lock.json
