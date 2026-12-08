@@ -20,7 +20,8 @@
     "unbump": "projen unbump",
     "projen": "projen",
     "watch": "tsc -watch -p ./",
-    "deploy": "npm run compile && npm run package && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1"
+    "vsix": "npm run compile && node -e \"require('fs').mkdirSync('dist/vsix',{recursive:true})\" && vsce package --no-dependencies --out dist/vsix/",
+    "deploy": "npm run vsix && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1"
   },
   "author": "Nick Chernuha",
   "devDependencies": {

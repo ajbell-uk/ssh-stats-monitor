@@ -1,4 +1,5 @@
 const { Component, javascript, TextFile } = require("projen");
+const { JobPermission } = require("projen/lib/github/workflows-model");
 
 const project = new javascript.NodeProject({
   name: "ssh-stats-monitor",
@@ -13,6 +14,9 @@ const project = new javascript.NodeProject({
   depsUpgrade: false,
   buildWorkflow: true,
   workflowNodeVersion: "24",
+  // The PR build runs the PR's own code, so it only gets read access. Fixes for generated-file
+  // drift are pushed by the separate self-mutation workflow instead.
+  buildWorkflowOptions: { permissions: { contents: JobPermission.READ } },
   githubOptions: { pullRequestLint: false, mergify: false },
   clobber: false,
   pullRequestTemplate: false,
@@ -87,15 +91,16 @@ project.addFields({
 
 project.compileTask.exec("tsc -p ./");
 // `package` (run by `build` and by the release workflow) emits the installable extension.
-project.packageTask.exec("mkdir -p dist/vsix");
-project.packageTask.exec("vsce package --no-dependencies --out dist/vsix/");
+project.packageTask.exec("npm run vsix");
 project.testTask.exec("node --test");
 project.addScripts({
   compile: "tsc -p ./",
   watch: "tsc -watch -p ./",
   test: "npm run compile && node --test",
   build: "projen build",
-  deploy: "npm run compile && npm run package && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1",
+  // Cross-platform (also used by `npm run deploy` on Windows), so no `mkdir -p`.
+  vsix: "npm run compile && node -e \"require('fs').mkdirSync('dist/vsix',{recursive:true})\" && vsce package --no-dependencies --out dist/vsix/",
+  deploy: "npm run vsix && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1",
 });
 
 // Ship only the compiled output, media and manifest files in the .vsix.
@@ -119,6 +124,7 @@ project.buildWorkflow.addPostBuildSteps({
 // Releases attach the versioned .vsix to the GitHub release that projen creates.
 project.release.publisher.addGitHubPostPublishingSteps({
   name: "Upload VSIX to release",
+  if: "${{ !inputs.dry_run }}",
   env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}", RELEASE_TAG_FILE: "dist/releasetag.txt" },
   run: 'gh release upload "$(cat "$RELEASE_TAG_FILE")" dist/vsix/*.vsix -R "$GITHUB_REPOSITORY" --clobber',
 });
@@ -136,9 +142,23 @@ class HardenRunner extends Component {
       for (const [id, job] of Object.entries(workflow.jobs)) {
         if (job.steps === undefined) continue;
         const original = job.steps;
+        // projen renders a job's `tools` as setup steps *before* its own steps, which would put
+        // them ahead of Harden-Runner. Turn Node into an explicit step placed after it instead.
+        const { tools, ...rest } = job;
+        const setup = [];
+        if (tools) {
+          const { node, ...others } = tools;
+          if (Object.keys(others).length > 0) throw new Error(`${workflow.name}/${id}: unsupported tools ${Object.keys(others)}`);
+          if (node) {
+            setup.push({
+              uses: "actions/setup-node@v7.1.0",
+              with: { "node-version": node.version, "package-manager-cache": false },
+            });
+          }
+        }
         // Some jobs build their steps lazily, so keep this lazy as well.
-        const steps = () => [harden, ...(typeof original === "function" ? original() : original)];
-        workflow.updateJob(id, { ...job, steps });
+        const steps = () => [harden, ...setup, ...(typeof original === "function" ? original() : original)];
+        workflow.updateJob(id, { ...rest, steps });
       }
     }
   }

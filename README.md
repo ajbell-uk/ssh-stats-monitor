@@ -85,13 +85,13 @@ npm run deploy -- -RemoteHost myhost # non-default host
 
 Then run **Developer: Reload Window** in the Remote-SSH window.
 
-`npm run package` alone just produces the `.vsix`.
+`npm run vsix` alone just produces the `.vsix`.
 
 ### Two gotchas, if you install by hand
 
 `code --remote ssh-remote+<host> --install-extension` reports success but installs into your **local** extension directory, which does nothing for a workspace-kind extension. The remote's own `code-server` CLI is what writes to `~/.vscode-server/extensions` — that is what [`scripts/deploy.ps1`](scripts/deploy.ps1) drives.
 
-`npm run package` builds the `.vsix` with [`vsce`](https://github.com/microsoft/vscode-vsce) (`vsce package --no-dependencies`), so it works on any OS. The files that go into the package are listed in `.vscodeignore`.
+`npm run vsix` compiles and builds the `.vsix` into `dist/vsix/` with [`vsce`](https://github.com/microsoft/vscode-vsce) (`vsce package --no-dependencies`), so it works on any OS. The files that go into the package are listed in `.vscodeignore`.
 
 ## Development
 
