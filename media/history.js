@@ -36,7 +36,7 @@
       previous = point.timestamp;
       events.push({
         kind: "sample", timestamp: point.timestamp, sessionId: "rollup", segmentId: "rollup", exact: true,
-        weight: point.samples,
+        rttN: point.rttN, jitterN: point.jitterN, downN: point.downN, upN: point.upN, retransN: point.retransN,
         rttMs: point.rttAvg, rttPeak: point.rttMax, rttMin: point.rttMin,
         jitterMs: point.jitterAvg, jitterPeak: point.jitterMax,
         downBps: point.downAvg, downPeak: point.downMax,
@@ -291,18 +291,19 @@
   // p95 cannot be recovered from rollups, so it is shown as unavailable.
   function renderRollupSummary(samples) {
     const metrics = [
-      ["RTT", "rttMs", "rttPeak", " ms", "rttMin"],
-      ["Download", "downBps", "downPeak", " B/s"],
-      ["Upload", "upBps", "upPeak", " B/s"],
-      ["Retransmission", "retransmissionPct", "retransmissionPeak", "%"],
+      ["RTT", "rttMs", "rttPeak", " ms", "rttMin", "rttN"],
+      ["Download", "downBps", "downPeak", " B/s", undefined, "downN"],
+      ["Upload", "upBps", "upPeak", " B/s", undefined, "upN"],
+      ["Retransmission", "retransmissionPct", "retransmissionPeak", "%", undefined, "retransN"],
     ];
     const table = document.createElement("table");
     table.innerHTML = "<thead><tr><th>Metric</th><th>Min</th><th>Avg (weighted)</th><th>Max</th><th>p95</th></tr></thead>";
     const body = document.createElement("tbody");
-    for (const [label, key, peakKey, unit, minKey] of metrics) {
-      const withValue = samples.filter((sample) => Number.isFinite(sample[key]));
-      const weight = withValue.reduce((sum, sample) => sum + sample.weight, 0);
-      const avg = weight ? withValue.reduce((sum, sample) => sum + sample[key] * sample.weight, 0) / weight : undefined;
+    for (const [label, key, peakKey, unit, minKey, countKey] of metrics) {
+      // Weight by the samples that actually carried this metric, matching how each bucket average was computed.
+      const withValue = samples.filter((sample) => Number.isFinite(sample[key]) && sample[countKey] > 0);
+      const weight = withValue.reduce((sum, sample) => sum + sample[countKey], 0);
+      const avg = weight ? withValue.reduce((sum, sample) => sum + sample[key] * sample[countKey], 0) / weight : undefined;
       const peaks = samples.map((sample) => sample[peakKey]).filter((value) => Number.isFinite(value));
       const mins = minKey ? samples.map((sample) => sample[minKey]).filter((value) => Number.isFinite(value)) : [];
       const cells = [
@@ -379,6 +380,9 @@
       state.storageError = typeof message.storageError === "string" ? message.storageError : undefined;
       refreshSessions();
       if (!isRollupRange()) render();
+    } else if (message.type === "stats" && message.stats) {
+      state.stats = message.stats;
+      renderStats();
     } else if (message.type === "rollups" && Array.isArray(message.points)) {
       state.rollups = { range: message.range, bucketMs: message.bucketMs, points: message.points };
       if (message.stats) state.stats = message.stats;
@@ -402,5 +406,9 @@
   session.addEventListener("change", render);
   clear.addEventListener("click", () => vscode.postMessage({ type: "clearHistory" }));
   window.addEventListener("resize", render);
+  // Raw-range updates arrive one event at a time, so refresh the storage totals periodically.
+  setInterval(() => {
+    if (document.visibilityState === "visible" && state.enabled) vscode.postMessage({ type: "loadStats" });
+  }, 30_000);
   vscode.postMessage({ type: "ready" });
 })();

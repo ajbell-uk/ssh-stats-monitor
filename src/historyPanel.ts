@@ -42,7 +42,13 @@ export class HistoryPanel {
   }
 
   snapshot(events: HistoryEvent[], enabled: boolean, storageError?: string): void {
-    void this.panel?.webview.postMessage({ type: "snapshot", events, enabled, storageError });
+    const panel = this.panel;
+    if (!panel) {
+      return;
+    }
+    // Snapshots follow prunes and setting changes, so always carry fresh storage totals.
+    const stats = this.getStore()?.getStats().catch(() => undefined) ?? Promise.resolve(undefined);
+    void stats.then((current) => panel.webview.postMessage({ type: "snapshot", events, enabled, storageError, stats: current }));
   }
 
   status(enabled: boolean, storageError?: string): void {
@@ -80,6 +86,17 @@ export class HistoryPanel {
         const details = error instanceof Error ? error.message : String(error);
         this.reportError(details);
         await panel.webview.postMessage({ type: "snapshot", enabled: true, events: [], storageError: details });
+      }
+      return;
+    }
+
+    if (message.type === "loadStats") {
+      const store = this.getStore();
+      if (this.isEnabled() && store) {
+        const stats = await store.getStats().catch(() => undefined);
+        if (stats) {
+          await panel.webview.postMessage({ type: "stats", stats });
+        }
       }
       return;
     }
@@ -231,7 +248,11 @@ const ROLLUP_RANGES: Record<string, number | undefined> = {
   all: Infinity,
 };
 
-type PanelMessage = { type: "ready" } | { type: "clearHistory" } | { type: "loadRollups"; range: string };
+type PanelMessage =
+  | { type: "ready" }
+  | { type: "clearHistory" }
+  | { type: "loadStats" }
+  | { type: "loadRollups"; range: string };
 
 function isMessage(value: unknown): value is PanelMessage {
   if (typeof value !== "object" || value === null || !("type" in value)) {
@@ -239,7 +260,7 @@ function isMessage(value: unknown): value is PanelMessage {
   }
   const message = value as { type?: unknown; range?: unknown };
   const keys = Object.keys(value).length;
-  if (message.type === "ready" || message.type === "clearHistory") {
+  if (message.type === "ready" || message.type === "clearHistory" || message.type === "loadStats") {
     return keys === 1;
   }
   return (

@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE INDEX IF NOT EXISTS events_kind_ts ON events (kind, ts);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS rollups (
   bucket INTEGER PRIMARY KEY,
   samples INTEGER NOT NULL DEFAULT 0,
@@ -262,6 +266,11 @@ export class SqliteHistoryStore implements HistoryBackend {
       samples: Number(row.samples),
       gaps: Number(row.gaps),
       resets: Number(row.resets),
+      rttN: Number(row.rtt_n),
+      jitterN: Number(row.jit_n),
+      downN: Number(row.down_n),
+      upN: Number(row.up_n),
+      retransN: Number(row.ret_n),
       rttAvg: avg(row.rtt_sum, row.rtt_n),
       rttMin: num(row.rtt_min),
       rttMax: num(row.rtt_max),
@@ -304,6 +313,8 @@ export class SqliteHistoryStore implements HistoryBackend {
     const db = this.openDb();
     this.transaction(db, () => {
       db.exec("DELETE FROM events; DELETE FROM rollups;");
+      // Other windows may hold unsaved events from before the clear; they check this before writing.
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('cleared_at', ?)").run(Date.now());
     });
     db.exec("PRAGMA incremental_vacuum");
     this.events = [];
@@ -335,11 +346,19 @@ export class SqliteHistoryStore implements HistoryBackend {
     this.pending = [];
     try {
       const db = this.openDb();
-      this.transaction(db, () => {
-        this.insertEvents(db, batch);
+      const shared = this.transaction(db, () => {
+        const clearedAt = this.readClearedAt(db);
+        // Drop anything recorded before another window (or this one) cleared the history.
+        this.insertEvents(db, clearedAt > 0 ? batch.filter((event) => event.timestamp > clearedAt) : batch);
         this.pruneLocked(db);
+        const oldest = db.prepare("SELECT MIN(ts) AS oldest FROM events").get()?.oldest;
+        return { clearedAt, oldest: typeof oldest === "number" ? oldest : undefined };
       });
-      this.events = this.retain(this.events);
+      // Reflect the authoritative shared state: other windows may have cleared or pruned rows we still cache.
+      const { clearedAt, oldest } = shared;
+      this.events = this.retain(
+        this.events.filter((event) => event.timestamp > clearedAt && (oldest === undefined || event.timestamp >= oldest))
+      );
       this.storageError = undefined;
     } catch (error) {
       const restored = batch.concat(this.pending);
@@ -435,6 +454,11 @@ export class SqliteHistoryStore implements HistoryBackend {
       const merged = existing ? mergeRollups(existing, row) : row;
       upsert.run(...ROLLUP_COLUMNS.map((column) => merged[column]));
     }
+  }
+
+  private readClearedAt(db: SqliteDatabase): number {
+    const value = db.prepare("SELECT value FROM meta WHERE key = 'cleared_at'").get()?.value;
+    return typeof value === "number" ? value : 0;
   }
 
   private pruneNow(): void {

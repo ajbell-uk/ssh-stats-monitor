@@ -264,3 +264,71 @@ test("json fallback: builds rollups from the raw events it retains", async () =>
   await store.dispose();
   await rm(directory, { recursive: true, force: true });
 });
+
+test("sqlite: rollup points report per-metric counts so missing values do not skew averages", { skip }, async () => {
+  const directory = await temporaryDirectory();
+  const sessionId = randomUUID();
+  const minute = Math.floor(Date.now() / MINUTE) * MINUTE - 5 * MINUTE;
+  const store = open(directory);
+  await store.initialize();
+  store.record(sample(sessionId, minute + 1000, { rttMs: 10, hasRates: false }));
+  store.record(sample(sessionId, minute + 2000, { rttMs: 30, downBps: 100 }));
+  store.record(sample(sessionId, minute + 3000, { rttMs: undefined, downBps: 300 }));
+  await store.flush();
+  const [point] = (await store.getRollups(Infinity)).points;
+  assert.equal(point.samples, 3);
+  assert.equal(point.rttN, 2);
+  assert.equal(point.downN, 2);
+  assert.equal(point.downAvg, 200);
+  await store.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("sqlite: clearing in one window discards another window's unsaved pre-clear events", { skip }, async () => {
+  const directory = await temporaryDirectory();
+  const first = open(directory);
+  const second = open(directory);
+  await Promise.all([first.initialize(), second.initialize()]);
+  const now = Date.now();
+  first.record(sample(randomUUID(), now - 2000));
+  await first.flush();
+  second.record(sample(randomUUID(), now - 1000)); // still queued in the second window
+  await first.clear();
+  await second.flush();
+
+  assert.equal(second.getEvents().length, 0, "the second window's cache is invalidated");
+  const recovered = open(directory);
+  await recovered.initialize();
+  assert.equal(recovered.getEvents().length, 0);
+  assert.equal((await recovered.getRollups(Infinity)).points.length, 0);
+
+  second.record(sample(randomUUID(), Date.now() + 5));
+  await second.flush();
+  await recovered.refresh();
+  assert.equal(recovered.getEvents().length, 1, "events recorded after the clear are kept");
+  await Promise.all([first.dispose(), second.dispose(), recovered.dispose()]);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("sqlite: a window drops cached rows that another window pruned from the shared database", { skip }, async () => {
+  const directory = await temporaryDirectory();
+  const first = open(directory, { maxSamples: 2 });
+  const second = open(directory, { maxSamples: 2 });
+  await Promise.all([first.initialize(), second.initialize()]);
+  const now = Date.now();
+  const firstSession = randomUUID();
+  const secondSession = randomUUID();
+  first.record(sample(firstSession, now));
+  first.record(sample(firstSession, now + 1));
+  await first.flush();
+  second.record(sample(secondSession, now + 2));
+  second.record(sample(secondSession, now + 3));
+  await second.flush(); // prunes the first window's two samples from the shared database
+  const latest = sample(firstSession, now + 4);
+  first.record(latest);
+  await first.flush();
+
+  assert.deepEqual(first.getEvents().map((event) => event.eventId), [latest.eventId]);
+  await Promise.all([first.dispose(), second.dispose()]);
+  await rm(directory, { recursive: true, force: true });
+});

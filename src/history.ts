@@ -91,6 +91,12 @@ export interface RollupPoint {
   samples: number;
   gaps: number;
   resets: number;
+  /** Number of samples that carried each metric; averages are over these, not over `samples`. */
+  rttN: number;
+  jitterN: number;
+  downN: number;
+  upN: number;
+  retransN: number;
   rttAvg?: number;
   rttMin?: number;
   rttMax?: number;
@@ -170,7 +176,7 @@ export function rollupFromEvents(events: HistoryEvent[], sinceMs: number, bucket
     let acc = buckets.get(bucket);
     if (!acc) {
       acc = {
-        point: { timestamp: bucket, samples: 0, gaps: 0, resets: 0 },
+        point: { timestamp: bucket, samples: 0, gaps: 0, resets: 0, rttN: 0, jitterN: 0, downN: 0, upN: 0, retransN: 0 },
         sums: {
           rtt: { n: 0, sum: 0 },
           jitter: { n: 0, sum: 0 },
@@ -208,6 +214,11 @@ export function rollupFromEvents(events: HistoryEvent[], sinceMs: number, bucket
       const avg = (key: keyof Acc["sums"]) => (sums[key].n ? sums[key].sum / sums[key].n : undefined);
       return {
         ...point,
+        rttN: sums.rtt.n,
+        jitterN: sums.jitter.n,
+        downN: sums.down.n,
+        upN: sums.up.n,
+        retransN: sums.retrans.n,
         rttAvg: avg("rtt"),
         jitterAvg: avg("jitter"),
         downAvg: avg("down"),
