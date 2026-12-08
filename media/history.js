@@ -158,27 +158,40 @@
     const limit = 650;
     if (samples.length <= limit) return samples;
     const bucketSize = Math.ceil(samples.length / limit);
-    const chosen = new Set();
+    const chosen = [];
     for (let i = 0; i < samples.length; i += bucketSize) {
       const wholeBucket = samples.slice(i, i + bucketSize);
       const bucket = wholeBucket.filter((sample) => Number.isFinite(sample[key]));
       const missing = wholeBucket.filter((sample) => !Number.isFinite(sample[key]));
       if (missing.length) {
-        chosen.add(missing[0]);
-        chosen.add(missing[missing.length - 1]);
+        if (bucket.length) {
+          const representatives = [...new Set([
+            bucket[0], bucket[bucket.length - 1],
+            bucket.reduce((a, b) => (a[key] < b[key] ? a : b)),
+            bucket.reduce((a, b) => (a[key] > b[key] ? a : b)),
+          ])].sort((a, b) => a.timestamp - b.timestamp);
+          for (const sample of representatives) {
+            chosen.push({ timestamp: sample.timestamp }, sample, { timestamp: sample.timestamp });
+          }
+        } else {
+          chosen.push(missing[0]);
+        }
+        continue;
       }
       if (!bucket.length) continue;
-      chosen.add(bucket[0]);
-      chosen.add(bucket[bucket.length - 1]);
-      chosen.add(bucket.reduce((a, b) => (a[key] < b[key] ? a : b)));
-      chosen.add(bucket.reduce((a, b) => (a[key] > b[key] ? a : b)));
+      chosen.push(...[...new Set([
+        bucket[0], bucket[bucket.length - 1],
+        bucket.reduce((a, b) => (a[key] < b[key] ? a : b)),
+        bucket.reduce((a, b) => (a[key] > b[key] ? a : b)),
+      ])].sort((a, b) => a.timestamp - b.timestamp));
     }
-    return [...chosen].sort((a, b) => a.timestamp - b.timestamp);
+    return chosen;
   }
 
   function renderSummary(samples) {
     const metrics = [
       ["RTT", "rttMs", " ms"],
+      ["Jitter", "jitterMs", " ms"],
       ["Download", "downBps", " B/s"],
       ["Upload", "upBps", " B/s"],
       ["Retransmission", "retransmissionPct", "%"],

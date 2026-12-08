@@ -9,8 +9,8 @@ import {
 
 export interface Reading {
   /** Throughput of the tunnel, bytes per second, measured over the last interval. */
-  downBps: number;
-  upBps: number;
+  downBps?: number;
+  upBps?: number;
   /** Undefined on the first tick after (re)connect, when there is no baseline yet. */
   hasRates: boolean;
   counterReset?: boolean;
@@ -31,8 +31,8 @@ export interface Reading {
   rtoMs?: number;
   backoff?: number;
 
-  totalDownBytes: number;
-  totalUpBytes: number;
+  totalDownBytes?: number;
+  totalUpBytes?: number;
 
   /** False when we had to guess which socket is ours. */
   exact: boolean;
@@ -42,9 +42,9 @@ export interface Reading {
 interface Baseline {
   key: string;
   atMs: number;
-  bytesSent: number;
-  bytesReceived: number;
-  bytesRetrans: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+  bytesRetrans?: number;
 }
 
 export type MonitorState =
@@ -62,10 +62,12 @@ export class SshMonitor {
   private socketKey?: string;
   private sessionId?: string;
 
+  constructor(private readonly readSockets = readEstablishedSshSockets) {}
+
   async poll(nowMs: number): Promise<MonitorState> {
     let sockets: SocketSample[];
     try {
-      sockets = await readEstablishedSshSockets();
+      sockets = await this.readSockets();
     } catch (e) {
       this.baseline = undefined;
       this.socketKey = undefined;
@@ -91,8 +93,6 @@ export class SshMonitor {
     const prev = this.baseline;
 
     const reading: Reading = {
-      downBps: 0,
-      upBps: 0,
       hasRates: false,
       sessionId,
       rttMs: s.rttMs,
@@ -103,31 +103,35 @@ export class SshMonitor {
       backoff: s.backoff,
       totalDownBytes: s.bytesSent,
       totalUpBytes: s.bytesReceived,
-      lifetimeLossPct: s.bytesSent > 0 ? (s.bytesRetrans / s.bytesSent) * 100 : undefined,
+      lifetimeLossPct: s.bytesSent !== undefined && s.bytesSent > 0 && s.bytesRetrans !== undefined
+        ? (s.bytesRetrans / s.bytesSent) * 100 : undefined,
       exact: picked.exact,
       peer: `${s.peerAddr}:${s.peerPort}`,
     };
 
     if (prev && prev.key === key && nowMs > prev.atMs) {
       const secs = (nowMs - prev.atMs) / 1000;
-      const dDown = s.bytesSent - prev.bytesSent;
-      const dUp = s.bytesReceived - prev.bytesReceived;
-      const dRetrans = s.bytesRetrans - prev.bytesRetrans;
+      const dDown = delta(s.bytesSent, prev.bytesSent);
+      const dUp = delta(s.bytesReceived, prev.bytesReceived);
+      const dRetrans = delta(s.bytesRetrans, prev.bytesRetrans);
 
       // Counters only ever climb; a negative delta means they were reset under us.
-      if (dDown < 0 || dUp < 0 || dRetrans < 0) {
+      if ([dDown, dUp, dRetrans].some((value) => value !== undefined && value < 0)) {
         reading.counterReset = true;
         reading.lifetimeLossPct = undefined;
-      }
-      if (dDown >= 0 && dUp >= 0) {
-        reading.downBps = dDown / secs;
-        reading.upBps = dUp / secs;
-        reading.hasRates = true;
-        reading.intervalMs = nowMs - prev.atMs;
-        if (dDown > 0 && dRetrans >= 0) {
+      } else {
+        if (dDown !== undefined) reading.downBps = dDown / secs;
+        if (dUp !== undefined) reading.upBps = dUp / secs;
+        reading.hasRates = reading.downBps !== undefined || reading.upBps !== undefined;
+        if (reading.hasRates) reading.intervalMs = nowMs - prev.atMs;
+        if (dDown !== undefined && dDown > 0 && dRetrans !== undefined) {
           reading.lossPct = (dRetrans / dDown) * 100;
         }
       }
+    }
+
+    function delta(current: number | undefined, previous: number | undefined): number | undefined {
+      return current === undefined || previous === undefined ? undefined : current - previous;
     }
 
     this.baseline = {
