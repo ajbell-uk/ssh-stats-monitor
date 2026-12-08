@@ -1,13 +1,14 @@
 import { randomUUID } from "crypto";
 import * as vscode from "vscode";
 import { MonitorState, Reading, SshMonitor, formatBitrate, formatBytes } from "./monitor";
-import { HistoryEvent, HistoryStore, sampleFromReading } from "./history";
+import { HistoryBackend, HistoryEvent, sampleFromReading } from "./history";
+import { createHistoryStore } from "./historyFactory";
 import { HistoryPanel } from "./historyPanel";
 
 let timer: NodeJS.Timeout | undefined;
 let output: vscode.OutputChannel | undefined;
 let latest: MonitorState | undefined;
-let historyStore: HistoryStore | undefined;
+let historyStore: HistoryBackend | undefined;
 let historyPanel: HistoryPanel | undefined;
 let lastHistoryError: string | undefined;
 let activeSessionId: string | undefined;
@@ -236,8 +237,9 @@ async function configureHistoryNow(context: vscode.ExtensionContext): Promise<vo
 
   const retentionHours = cfg("history.retentionHours", 24);
   const maxSamples = cfg("history.maxSamples", 100000);
+  const rollupRetentionDays = cfg("history.rollupRetentionDays", 35);
   if (historyStore) {
-    historyStore.setLimits(retentionHours, maxSamples);
+    historyStore.setLimits(retentionHours, maxSamples, rollupRetentionDays);
     if (!historyStore.isInitialized()) {
       try {
         await historyStore.initialize();
@@ -250,23 +252,47 @@ async function configureHistoryNow(context: vscode.ExtensionContext): Promise<vo
     return;
   }
 
-  const store = new HistoryStore(
-    context.globalStorageUri.fsPath,
-    retentionHours,
-    maxSamples,
-    reportHistoryError,
-    (events) => historyPanel?.snapshot(events, cfg("history.enabled", true), historyStore?.getStorageError())
-  );
+  const create = (backend: "auto" | "json") =>
+    createHistoryStore({
+      directory: context.globalStorageUri.fsPath,
+      retentionHours,
+      maxSamples,
+      rollupRetentionDays,
+      backend,
+      onError: reportHistoryError,
+      onPruned: (events) =>
+        historyPanel?.snapshot(events, cfg("history.enabled", true), historyStore?.getStorageError()),
+    });
+
+  let store = create("auto");
   historyStore = store;
   try {
     await store.initialize();
-    lastHistoryError = undefined;
-    historyPanel?.status(true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    reportHistoryError(message);
-    historyPanel?.status(true, message);
+    if (store.kind === "sqlite") {
+      // SQLite was detected but could not be opened here (for example an unsupported filesystem).
+      await store.dispose().catch(() => undefined);
+      output?.appendLine(`[${new Date().toISOString()}] SQLite history unavailable (${message}); using JSON history.`);
+      store = create("json");
+      historyStore = store;
+      try {
+        await store.initialize();
+      } catch (fallbackError) {
+        const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+        reportHistoryError(fallbackMessage);
+        historyPanel?.status(true, fallbackMessage);
+        return;
+      }
+    } else {
+      reportHistoryError(message);
+      historyPanel?.status(true, message);
+      return;
+    }
   }
+  lastHistoryError = undefined;
+  output?.appendLine(`[${new Date().toISOString()}] history storage: ${store.kind}`);
+  historyPanel?.status(true);
 }
 
 function recordHistory(state: MonitorState, timestamp: number): void {

@@ -74,11 +74,15 @@ project.addFields({
         },
         "sshStats.history.retentionHours": {
           type: "number", default: 24, minimum: 1,
-          description: "Retain SSH history for this many hours. Faster polling uses the sample limit sooner and shortens the effective history.",
+          description: "Retain full-resolution SSH samples for this many hours. Faster polling uses the sample limit sooner and shortens the effective raw history. Longer-term history is kept as per-minute rollups (see rollupRetentionDays).",
         },
         "sshStats.history.maxSamples": {
           type: "number", default: 100000, minimum: 1, maximum: 1000000,
-          description: "Maximum number of retained SSH metric samples.",
+          description: "Maximum number of retained full-resolution SSH metric samples.",
+        },
+        "sshStats.history.rollupRetentionDays": {
+          type: "number", default: 35, minimum: 1, maximum: 365,
+          description: "Retain per-minute SSH metric rollups for this many days. Requires a Node.js runtime with node:sqlite (22.13+); otherwise only full-resolution samples are kept.",
         },
       },
     },

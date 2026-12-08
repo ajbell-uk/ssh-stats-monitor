@@ -1,13 +1,13 @@
 import { randomBytes } from "crypto";
 import * as vscode from "vscode";
-import { HistoryEvent, HistoryStore } from "./history";
+import { HistoryBackend, HistoryEvent } from "./history";
 
 export class HistoryPanel {
   private panel?: vscode.WebviewPanel;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly getStore: () => HistoryStore | undefined,
+    private readonly getStore: () => HistoryBackend | undefined,
     private readonly isEnabled: () => boolean,
     private readonly reportError: (message: string) => void
   ) {}
@@ -74,11 +74,35 @@ export class HistoryPanel {
           enabled: true,
           events,
           storageError: store.getStorageError(),
+          stats: await store.getStats(),
         });
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error);
         this.reportError(details);
         await panel.webview.postMessage({ type: "snapshot", enabled: true, events: [], storageError: details });
+      }
+      return;
+    }
+
+    if (message.type === "loadRollups") {
+      const store = this.getStore();
+      const rangeMs = ROLLUP_RANGES[message.range];
+      if (!this.isEnabled() || !store || rangeMs === undefined) {
+        return;
+      }
+      try {
+        const result = await store.getRollups(rangeMs);
+        await panel.webview.postMessage({
+          type: "rollups",
+          range: message.range,
+          bucketMs: result.bucketMs,
+          points: result.points,
+          stats: await store.getStats(),
+        });
+      } catch (error) {
+        const details = error instanceof Error ? error.message : String(error);
+        this.reportError(details);
+        await panel.webview.postMessage({ type: "storageError", message: details });
       }
       return;
     }
@@ -153,6 +177,9 @@ export class HistoryPanel {
           <option value="15m">Last 15 minutes</option>
           <option value="1h">Last hour</option>
           <option value="6h">Last 6 hours</option>
+          <option value="24h">Last 24 hours</option>
+          <option value="7d">Last 7 days (rollups)</option>
+          <option value="28d">Last 28 days (rollups)</option>
           <option value="all">All retained</option>
         </select>
       </label>
@@ -162,6 +189,7 @@ export class HistoryPanel {
       <button id="clear" type="button" class="secondary" disabled>Clear History</button>
     </section>
     <p id="notice" role="status" aria-live="polite"></p>
+    <p id="stats" class="footnote"></p>
     <section id="empty" class="empty" hidden>
       <h2>No history in this range</h2>
       <p>SSH metrics appear here as the connection is sampled.</p>
@@ -195,12 +223,28 @@ export class HistoryPanel {
   }
 }
 
-function isMessage(value: unknown): value is { type: "ready" | "clearHistory" } {
+// Ranges beyond the raw window are served from the per-minute rollups. "all" covers everything retained.
+const ROLLUP_RANGES: Record<string, number | undefined> = {
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "28d": 28 * 24 * 60 * 60 * 1000,
+  all: Infinity,
+};
+
+type PanelMessage = { type: "ready" } | { type: "clearHistory" } | { type: "loadRollups"; range: string };
+
+function isMessage(value: unknown): value is PanelMessage {
+  if (typeof value !== "object" || value === null || !("type" in value)) {
+    return false;
+  }
+  const message = value as { type?: unknown; range?: unknown };
+  const keys = Object.keys(value).length;
+  if (message.type === "ready" || message.type === "clearHistory") {
+    return keys === 1;
+  }
   return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    ((value as { type?: unknown }).type === "ready" || (value as { type?: unknown }).type === "clearHistory") &&
-    Object.keys(value).length === 1
+    message.type === "loadRollups" &&
+    keys === 2 &&
+    typeof message.range === "string" &&
+    Object.prototype.hasOwnProperty.call(ROLLUP_RANGES, message.range)
   );
 }

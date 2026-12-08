@@ -55,16 +55,24 @@ If `SSH_CONNECTION` is absent it falls back to the busiest established SSH socke
 | `sshStats.lossCritPct` | `2` | Red above this retransmission rate |
 | `sshStats.showSpeed` | `true` | Show up/down in the status bar |
 | `sshStats.history.enabled` | `true` | Record metrics locally and enable the history panel |
-| `sshStats.history.retentionHours` | `24` | Retain history up to this age |
-| `sshStats.history.maxSamples` | `100000` | Maximum retained metric samples |
+| `sshStats.history.retentionHours` | `24` | Retain full-resolution samples up to this age |
+| `sshStats.history.maxSamples` | `100000` | Maximum retained full-resolution samples |
+| `sshStats.history.rollupRetentionDays` | `35` | Retain per-minute rollups this long (SQLite storage only) |
 
 ## History storage
 
-History is written on the **remote host** under the extension's VS Code `globalStorageUri`, outside the workspace. It stores metric samples and opaque, randomly generated session IDs only; peer addresses, credentials, workspace content and raw `ss` output are not persisted. Writes are batched into per-session JSON Lines files and recover safely if the final write is interrupted.
+History is written on the **remote host** under the extension's VS Code `globalStorageUri`, outside the workspace. It stores metric samples and opaque, randomly generated session IDs only; peer addresses, credentials, workspace content and raw `ss` output are not persisted.
+
+The storage backend is chosen automatically when the extension starts:
+
+- **SQLite** (`history.sqlite`) when the remote server's Node.js provides `node:sqlite` (Node 22.13+; VS Code's remote server bundles a recent enough Node). Full-resolution samples are kept for `retentionHours` / `maxSamples`, and every sample is also folded into a **per-minute rollup** (avg/min/max RTT, avg/max jitter, throughput and retransmission %, sample and gap counts) kept for `rollupRetentionDays` — 35 days by default, which covers four weeks in roughly 10 MB. Writes are batched into transactions in WAL mode, so several windows can share the database.
+- **JSON Lines** fallback when `node:sqlite` is unavailable, or SQLite cannot be opened on the host's filesystem. Only full-resolution samples are retained (per-session files, batched, recovering safely from interrupted writes), so history is limited to `retentionHours` / `maxSamples`.
+
+Existing JSON Lines history is imported into SQLite on first start and the old files are removed. The history panel shows which backend is active, along with stored record counts, size and the oldest retained data.
 
 The history panel plots RTT/jitter, download/upload throughput and **retransmission %** (retransmitted bytes divided by bytes sent, not true packet loss). It includes retained-range summaries, estimated-socket markers, and visible gaps for polling errors or missing sockets. The first sample after connecting has no throughput rates until the next sample. Counter resets leave affected rates and retransmission readings missing rather than creating spikes or bridging the chart.
 
-History is pruned to both `sshStats.history.retentionHours` and `sshStats.history.maxSamples`. At the default 1-second poll interval, 100,000 samples is more than 24 hours; faster polling reaches the sample cap sooner and shortens the effective history. Set `sshStats.history.enabled` to `false` to stop recording and disable the panel. Use **Clear History** in the panel to remove persisted data; it asks for confirmation first.
+Full-resolution history is pruned to both `sshStats.history.retentionHours` and `sshStats.history.maxSamples`. At the default 1-second poll interval, 100,000 samples is more than 24 hours; faster polling reaches the sample cap sooner and shortens the effective history. Set `sshStats.history.enabled` to `false` to stop recording and disable the panel. Use **Clear History** in the panel to remove persisted data; it asks for confirmation first.
 
 Storage failures are reported in the **SSH Stats** output channel and do not stop live monitoring. Multiple Remote-SSH windows store separate per-session files under the same remote extension storage location.
 
@@ -124,7 +132,9 @@ What none of them do is report **latency, jitter, retransmission and throughput 
 |---|---|
 | [`src/socketStats.ts`](src/socketStats.ts) | Runs and parses `ss -tin`; picks the session's socket |
 | [`src/monitor.ts`](src/monitor.ts) | Counter deltas → rates; formatting |
-| [`src/history.ts`](src/history.ts) | Batches, recovers and prunes local metric history |
+| [`src/history.ts`](src/history.ts) | History types, rollup helpers and the JSON Lines fallback store |
+| [`src/sqliteHistory.ts`](src/sqliteHistory.ts) | SQLite store with per-minute rollups for long-term history |
+| [`src/historyFactory.ts`](src/historyFactory.ts) | Picks SQLite or JSON storage from the runtime's capabilities |
 | [`src/historyPanel.ts`](src/historyPanel.ts) | Secure history webview panel |
 | [`media/history.js`](media/history.js), [`media/history.css`](media/history.css) | Local charts and VS Code theme styling |
 | [`src/extension.ts`](src/extension.ts) | Polling, status bar item, history recording, commands |

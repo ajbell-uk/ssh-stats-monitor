@@ -340,3 +340,13 @@ svg {
     min-width: 540px;
   }
 }
+
+/* Per-bucket maximum lines in the rollup view. */
+.series.peak {
+  stroke-dasharray: 5 4;
+  opacity: 0.55;
+}
+.datapoint.peak,
+.estimated.peak {
+  display: none;
+}
