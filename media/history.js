@@ -345,18 +345,60 @@
         }
       });
       if (nearest.exact === false) parts.push("estimated");
-      label.textContent = parts.join("  ·  ");
       hover.setAttribute("visibility", "visible");
-      // Keep the label inside the plot: left of the guide when it would run off the right edge.
-      const textWidth = label.getComputedTextLength ? label.getComputedTextLength() : 200;
-      const boxWidth = textWidth + 12;
+
+      // Pack the readout into lines that fit inside the plot so no value is ever clipped.
+      const separator = "  ·  ";
+      const maxWidth = Math.max(80, g.plotWidth - 12);
+      const measure = (text) => {
+        label.textContent = text;
+        return label.getComputedTextLength ? label.getComputedTextLength() : text.length * 6;
+      };
+      const lines = [];
+      let current = "";
+      for (const part of parts) {
+        const candidate = current ? current + separator + part : part;
+        if (!current || measure(candidate) <= maxWidth) {
+          current = candidate;
+        } else {
+          lines.push(current);
+          current = part;
+        }
+      }
+      lines.push(current);
+      // A single part (long timestamp, huge value) can still be wider than the plot: wrap it by words.
+      for (let i = 0; i < lines.length; i++) {
+        if (measure(lines[i]) <= maxWidth || !lines[i].includes(" ")) continue;
+        const words = lines[i].split(" ").filter(Boolean);
+        const wrapped = [];
+        let row = "";
+        for (const word of words) {
+          const candidate = row ? row + " " + word : word;
+          if (!row || measure(candidate) <= maxWidth) {
+            row = candidate;
+          } else {
+            wrapped.push(row);
+            row = word;
+          }
+        }
+        wrapped.push(row);
+        lines.splice(i, 1, ...wrapped);
+        i += wrapped.length - 1;
+      }
+
+      const lineHeight = 14;
+      const boxWidth = Math.min(maxWidth + 12, Math.max(...lines.map(measure)) + 12);
+      const boxHeight = lines.length * lineHeight + 6;
+      // measure() used the label's text node, so build the final tspans only after measuring.
+      label.replaceChildren(...lines.map((text, index) => svgElement("tspan", { dy: index === 0 ? 0 : lineHeight }, text)));
       const left = Math.min(Math.max(g.pad.left, xx + 10), Math.max(g.pad.left, g.width - g.pad.right - boxWidth));
       box.setAttribute("x", left);
       box.setAttribute("y", g.pad.top + 2);
       box.setAttribute("width", boxWidth);
-      box.setAttribute("height", 18);
+      box.setAttribute("height", boxHeight);
       label.setAttribute("x", left + 6);
-      label.setAttribute("y", g.pad.top + 15);
+      label.setAttribute("y", g.pad.top + 2 + 13);
+      for (const tspan of label.childNodes) tspan.setAttribute("x", left + 6);
     };
   }
 
