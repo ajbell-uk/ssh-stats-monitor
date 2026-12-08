@@ -5,7 +5,7 @@ const project = new javascript.NodeProject({
   defaultReleaseBranch: "main",
   packageManager: javascript.NodePackageManager.NPM,
   projenVersion: "0.105.15",
-  devDeps: ["@types/node@^18.19.0", "@types/vscode@^1.75.0", "typescript@^5.4.0", "@vscode/vsce@4.1.1"],
+  devDeps: ["@types/node@^18.19.0", "@types/vscode@^1.75.0", "typescript@^5.4.0", "@vscode/vsce@4.1.1", "conventional-changelog-conventionalcommits@10.4.0"],
   licensed: false,
   release: true,
   majorVersion: 0,

@@ -26,6 +26,11 @@
       "type": "build"
     },
     {
+      "name": "conventional-changelog-conventionalcommits",
+      "version": "10.4.0",
+      "type": "build"
+    },
+    {
       "name": "projen",
       "version": "0.105.15",
       "type": "build"
