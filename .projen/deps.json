@@ -16,6 +16,11 @@
       "type": "build"
     },
     {
+      "name": "commit-and-tag-version",
+      "version": "^13",
+      "type": "build"
+    },
+    {
       "name": "constructs",
       "version": "^10.0.0",
       "type": "build"

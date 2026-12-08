@@ -30,7 +30,10 @@ out/
 *.vsix
 *.tsbuildinfo
 .vscode-test/
+!/.github/workflows/build.yml
+!/.github/workflows/self-mutation.yml
+/dist/changelog.md
+/dist/version.txt
+!/.github/workflows/release.yml
 !/.vscodeignore
-!/.github/workflows/ci.yml
-!/.github/workflows/vsix.yml
 !/.projenrc.js
