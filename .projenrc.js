@@ -17,7 +17,13 @@ const project = new javascript.NodeProject({
   // The PR build runs the PR's own code, so it only gets read access. Fixes for generated-file
   // drift are pushed by the separate self-mutation workflow instead.
   buildWorkflowOptions: { permissions: { contents: JobPermission.READ } },
-  githubOptions: { pullRequestLint: false, mergify: false },
+  githubOptions: {
+    mergify: false,
+    // Same types as the rules in AGENTS.md, so the PR title lint matches semantic-release.
+    pullRequestLintOptions: {
+      semanticTitleOptions: { types: ["feat", "fix", "perf", "docs", "style", "refactor", "test", "build", "ci", "chore", "revert"] },
+    },
+  },
   clobber: false,
   pullRequestTemplate: false,
   npmignoreEnabled: false,
