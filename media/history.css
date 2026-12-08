@@ -436,9 +436,10 @@ body.compact #clear {
 body.compact .controls {
   grid-column: 1;
   grid-row: 1;
-  flex-wrap: nowrap;
+  /* Wrap rather than clip when the panel is too narrow for every filter. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   padding: 0 0 4px;
 }
 

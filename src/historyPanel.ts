@@ -241,6 +241,13 @@ export class HistoryPanel {
           <option value="large">Large</option>
         </select>
       </label>
+      <label>Ticks
+        <select id="ticks">
+          <option value="auto">Auto</option>
+          <option value="few">Fewer</option>
+          <option value="many">More</option>
+        </select>
+      </label>
       <button id="clear" type="button" class="secondary" disabled>Clear History</button>
     </section>
     <section id="live" class="live" aria-label="Latest reading" hidden></section>

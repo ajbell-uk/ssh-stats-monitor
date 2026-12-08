@@ -15,6 +15,10 @@
   if (typeof saved.marker === "string" && [...marker.options].some((option) => option.value === saved.marker)) {
     marker.value = saved.marker;
   }
+  const ticks = document.getElementById("ticks");
+  if (typeof saved.ticks === "string" && [...ticks.options].some((option) => option.value === saved.ticks)) {
+    ticks.value = saved.ticks;
+  }
   const clear = document.getElementById("clear");
   const notice = document.getElementById("notice");
   const empty = document.getElementById("empty");
@@ -226,7 +230,10 @@
     svg.replaceChildren();
 
     // Horizontal grid and value labels; fewer ticks in short charts so labels never overlap.
-    const yTicks = plotHeight < 70 ? 2 : plotHeight < 140 ? 3 : 4;
+    // The Ticks dropdown scales the automatic density; caps keep labels from overlapping in small charts.
+    const tickScale = ticks.value === "few" ? 0.5 : ticks.value === "many" ? 2 : 1;
+    const autoY = plotHeight < 70 ? 2 : plotHeight < 140 ? 3 : 4;
+    const yTicks = Math.max(1, Math.min(Math.round(autoY * tickScale), Math.floor(plotHeight / 24)));
     for (let tick = 0; tick <= yTicks; tick++) {
       const value = (max * tick) / yTicks;
       const yy = y(value);
@@ -234,7 +241,8 @@
       svg.append(svgElement("text", { x: pad.left - 6, y: yy + 4, "text-anchor": "end", class: "axis" }, formatAxis(value)));
     }
     // Time ticks along the bottom with light vertical guides.
-    const xTicks = width < 420 ? 2 : width < 760 ? 4 : 6;
+    const autoX = width < 420 ? 2 : width < 760 ? 4 : 6;
+    const xTicks = Math.max(1, Math.min(Math.round(autoX * tickScale), Math.floor(plotWidth / 80)));
     for (let tick = 0; tick <= xTicks; tick++) {
       const time = start + ((end - start) * tick) / xTicks;
       const xx = pad.left + (plotWidth * tick) / xTicks;
@@ -582,6 +590,10 @@
   session.addEventListener("change", render);
   marker.addEventListener("change", () => {
     vscode.setState({ ...(vscode.getState() || {}), marker: marker.value });
+    render();
+  });
+  ticks.addEventListener("change", () => {
+    vscode.setState({ ...(vscode.getState() || {}), ticks: ticks.value });
     render();
   });
   clear.addEventListener("click", () => vscode.postMessage({ type: "clearHistory" }));
