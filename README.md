@@ -91,11 +91,11 @@ Then run **Developer: Reload Window** in the Remote-SSH window.
 
 `code --remote ssh-remote+<host> --install-extension` reports success but installs into your **local** extension directory, which does nothing for a workspace-kind extension. The remote's own `code-server` CLI is what writes to `~/.vscode-server/extensions` — that is what [`scripts/deploy.ps1`](scripts/deploy.ps1) drives.
 
-The existing [`scripts/package.ps1`](scripts/package.ps1) assembles the `.vsix` directly as an OPC zip. It writes zip entries with explicit forward slashes; .NET Framework's `ZipFile.CreateFromDirectory` emits backslashes, which VS Code cannot read.
+`npm run package` builds the `.vsix` with [`vsce`](https://github.com/microsoft/vscode-vsce) (`vsce package --no-dependencies`), so it works on any OS. The files that go into the package are listed in `.vscodeignore`.
 
 ## Development
 
-Use Node.js 24 or newer and npm. The existing package and deploy commands also require Windows PowerShell; deploy requires SSH access to the remote host.
+Use Node.js 24 or newer and npm. Packaging works on any OS. `npm run deploy` additionally requires PowerShell and SSH access to the remote host.
 
 ```sh
 npm ci
