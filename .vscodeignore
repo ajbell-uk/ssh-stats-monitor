@@ -1,4 +1,5 @@
 .github/**
+.claude/**
 .projen/**
 .projenrc.js
 .gitattributes
