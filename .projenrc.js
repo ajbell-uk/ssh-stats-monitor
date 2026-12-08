@@ -117,7 +117,7 @@ project.addScripts({
 // Ship only the compiled output, media and manifest files in the .vsix.
 new TextFile(project, ".vscodeignore", {
   lines: [
-    ".github/**", ".projen/**", ".projenrc.js", ".gitattributes", ".gitignore",
+    ".github/**", ".claude/**", ".projen/**", ".projenrc.js", ".gitattributes", ".gitignore",
     "src/**", "test/**", "scripts/**", "tsconfig.json", "*.tsbuildinfo",
     "node_modules/**", "dist/**", "out/**/*.map", "*.vsix", "package-lock.json",
   ],

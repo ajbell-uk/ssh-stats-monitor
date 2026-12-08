@@ -232,6 +232,15 @@ export class HistoryPanel {
       <label>Session
         <select id="session"><option value="all">All sessions</option></select>
       </label>
+      <label>Points
+        <select id="marker">
+          <option value="auto">Auto</option>
+          <option value="none">None</option>
+          <option value="small">Small</option>
+          <option value="medium">Medium</option>
+          <option value="large">Large</option>
+        </select>
+      </label>
       <button id="clear" type="button" class="secondary" disabled>Clear History</button>
     </section>
     <section id="live" class="live" aria-label="Latest reading" hidden></section>

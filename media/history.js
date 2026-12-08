@@ -8,6 +8,13 @@
   let summaryAt = 0;
   const range = document.getElementById("range");
   const session = document.getElementById("session");
+  const marker = document.getElementById("marker");
+  // "auto" draws small markers only when readings are sparse; the other choices always draw every point.
+  const markerRadius = { none: 0, small: 2, medium: 3.5, large: 5 };
+  const saved = vscode.getState() || {};
+  if (typeof saved.marker === "string" && [...marker.options].some((option) => option.value === saved.marker)) {
+    marker.value = saved.marker;
+  }
   const clear = document.getElementById("clear");
   const notice = document.getElementById("notice");
   const empty = document.getElementById("empty");
@@ -199,9 +206,10 @@
 
   function drawChart(id, samples, selected, series) {
     const svg = document.getElementById(id);
-    const width = Math.max(300, svg.clientWidth || 800);
-    const height = compact ? 130 : 220;
-    const pad = { top: 12, right: 12, bottom: 30, left: 48 };
+    // Charts fill whatever space the layout gives them, so they scale with the window and panel height.
+    const width = Math.max(240, Math.round(svg.clientWidth || 800));
+    const height = Math.max(90, Math.round(svg.clientHeight || (compact ? 130 : 220)));
+    const pad = { top: 8, right: 12, bottom: 22, left: 50 };
     const plotWidth = width - pad.left - pad.right;
     const plotHeight = height - pad.top - pad.bottom;
     const start = selected[0].timestamp;
@@ -217,16 +225,29 @@
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.replaceChildren();
 
-    for (let tick = 0; tick <= 4; tick++) {
-      const value = (max * tick) / 4;
+    // Horizontal grid and value labels; fewer ticks in short charts so labels never overlap.
+    const yTicks = plotHeight < 70 ? 2 : plotHeight < 140 ? 3 : 4;
+    for (let tick = 0; tick <= yTicks; tick++) {
+      const value = (max * tick) / yTicks;
       const yy = y(value);
       svg.append(svgElement("line", { x1: pad.left, y1: yy, x2: width - pad.right, y2: yy, class: "grid" }));
-      svg.append(svgElement("text", { x: pad.left - 8, y: yy + 4, "text-anchor": "end", class: "axis" }, formatAxis(value)));
+      svg.append(svgElement("text", { x: pad.left - 6, y: yy + 4, "text-anchor": "end", class: "axis" }, formatAxis(value)));
+    }
+    // Time ticks along the bottom with light vertical guides.
+    const xTicks = width < 420 ? 2 : width < 760 ? 4 : 6;
+    for (let tick = 0; tick <= xTicks; tick++) {
+      const time = start + ((end - start) * tick) / xTicks;
+      const xx = pad.left + (plotWidth * tick) / xTicks;
+      if (tick > 0 && tick < xTicks) {
+        svg.append(svgElement("line", { x1: xx, y1: pad.top, x2: xx, y2: pad.top + plotHeight, class: "grid vertical" }));
+      }
+      const anchor = tick === 0 ? "start" : tick === xTicks ? "end" : "middle";
+      svg.append(svgElement("text", { x: xx, y: height - 6, "text-anchor": anchor, class: "axis" }, formatTime(time)));
     }
     const gapTimes = selected.filter((event) => event.kind === "gap");
     for (const event of gapTimes) {
       const xx = x(event.timestamp);
-      const marker = svgElement("line", { x1: xx, y1: pad.top, x2: xx, y2: height - pad.bottom, class: "gap-mark" });
+      const marker = svgElement("line", { x1: xx, y1: pad.top, x2: xx, y2: pad.top + plotHeight, class: "gap-mark" });
       marker.append(svgElement("title", {}, `${formatTimestamp(event.timestamp)} — ${event.reason === "error" ? "Polling error" : "No established SSH socket"}`));
       svg.append(marker);
     }
@@ -266,17 +287,77 @@
         for (const line of paths) {
           const d = line.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(" ");
           svg.append(svgElement("path", { d, class: `series ${item.className}` }));
-          for (const point of line) {
-            const markerClass = point.sample.exact ? `datapoint ${item.className}` : `estimated ${item.className}`;
-            const marker = svgElement("circle", { cx: point.x, cy: point.y, r: point.sample.exact ? 4 : 5, class: markerClass });
-            marker.append(svgElement("title", {}, `${formatTimestamp(point.sample.timestamp)} — ${item.label}: ${formatNumber(point.value)}${item.unit}${point.sample.exact ? "" : " (estimated)"}`));
-            svg.append(marker);
+          // Markers only help when readings are sparse; on dense lines they just blur into a thick stroke.
+          // Hovering any chart shows exact values instead.
+          const radius = marker.value === "auto" ? (line.length <= 40 ? 2.5 : 0) : markerRadius[marker.value] || 0;
+          if (radius > 0) {
+            for (const point of line) {
+              const markerClass = point.sample.exact ? `datapoint ${item.className}` : `estimated ${item.className}`;
+              svg.append(svgElement("circle", { cx: point.x, cy: point.y, r: radius, class: markerClass }));
+            }
           }
         }
       }
     }
-    svg.append(svgElement("text", { x: pad.left, y: height - 6, class: "axis" }, formatTime(start)));
-    svg.append(svgElement("text", { x: width - pad.right, y: height - 6, "text-anchor": "end", class: "axis" }, formatTime(end)));
+    attachHover(svg, samples, series, { width, height, pad, plotWidth, plotHeight, start, end, x, y });
+  }
+
+  // Crosshair with the nearest reading's exact values; replaces the old per-point tooltips.
+  function attachHover(svg, samples, series, g) {
+    const hover = svgElement("g", { class: "hover", visibility: "hidden" });
+    const guide = svgElement("line", { y1: g.pad.top, y2: g.pad.top + g.plotHeight, class: "hover-guide" });
+    const dots = series.map((item) => svgElement("circle", { r: 3.5, class: `hover-dot ${item.className}` }));
+    const box = svgElement("rect", { rx: 3, class: "hover-box" });
+    const label = svgElement("text", { class: "hover-text" });
+    hover.append(guide, ...dots, box, label);
+    svg.append(hover);
+
+    svg.onmouseleave = () => hover.setAttribute("visibility", "hidden");
+    svg.onmousemove = (event) => {
+      if (samples.length === 0) return;
+      const rect = svg.getBoundingClientRect();
+      const px = ((event.clientX - rect.left) / (rect.width || g.width)) * g.width;
+      const time = g.start + ((px - g.pad.left) / g.plotWidth) * (g.end - g.start);
+      let low = 0;
+      let high = samples.length - 1;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (samples[mid].timestamp < time) low = mid + 1;
+        else high = mid;
+      }
+      const nearest = low > 0 && Math.abs(samples[low - 1].timestamp - time) <= Math.abs(samples[low].timestamp - time)
+        ? samples[low - 1]
+        : samples[low];
+      const xx = g.x(nearest.timestamp);
+      guide.setAttribute("x1", xx);
+      guide.setAttribute("x2", xx);
+      const parts = [formatTimestamp(nearest.timestamp)];
+      series.forEach((item, index) => {
+        const value = nearest[item.key];
+        const dot = dots[index];
+        if (Number.isFinite(value)) {
+          dot.setAttribute("cx", xx);
+          dot.setAttribute("cy", g.y(value));
+          dot.setAttribute("visibility", "visible");
+          parts.push(`${item.label} ${formatNumber(value)}${item.unit}`);
+        } else {
+          dot.setAttribute("visibility", "hidden");
+        }
+      });
+      if (nearest.exact === false) parts.push("estimated");
+      label.textContent = parts.join("  ·  ");
+      hover.setAttribute("visibility", "visible");
+      // Keep the label inside the plot: left of the guide when it would run off the right edge.
+      const textWidth = label.getComputedTextLength ? label.getComputedTextLength() : 200;
+      const boxWidth = textWidth + 12;
+      const left = Math.min(Math.max(g.pad.left, xx + 10), Math.max(g.pad.left, g.width - g.pad.right - boxWidth));
+      box.setAttribute("x", left);
+      box.setAttribute("y", g.pad.top + 2);
+      box.setAttribute("width", boxWidth);
+      box.setAttribute("height", 18);
+      label.setAttribute("x", left + 6);
+      label.setAttribute("y", g.pad.top + 15);
+    };
   }
 
   function downsample(samples, key) {
@@ -454,8 +535,19 @@
     requestRollups();
   });
   session.addEventListener("change", render);
+  marker.addEventListener("change", () => {
+    vscode.setState({ ...(vscode.getState() || {}), marker: marker.value });
+    render();
+  });
   clear.addEventListener("click", () => vscode.postMessage({ type: "clearHistory" }));
-  window.addEventListener("resize", render);
+  // Re-draw when the available space changes (window, editor group or bottom panel resized).
+  let resizeFrame = 0;
+  const scheduleRender = () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(render);
+  };
+  window.addEventListener("resize", scheduleRender);
+  if (typeof ResizeObserver === "function") new ResizeObserver(scheduleRender).observe(charts);
   // Raw-range updates arrive one event at a time, so refresh the storage totals periodically.
   setInterval(() => {
     if (document.visibilityState === "visible" && state.enabled) vscode.postMessage({ type: "loadStats" });

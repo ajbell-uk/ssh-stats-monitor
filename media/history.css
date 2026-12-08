@@ -152,9 +152,14 @@ button.secondary {
   font-weight: 600;
 }
 
-.chart-heading span,
-.axis {
+.chart-heading span {
   color: var(--muted);
+  font-size: 11px;
+}
+
+/* SVG text is painted with fill, not color; without this the labels default to black and vanish in dark themes. */
+.axis {
+  fill: var(--muted);
   font-size: 11px;
 }
 
@@ -198,19 +203,25 @@ button.secondary {
 svg {
   display: block;
   width: 100%;
-  height: 220px;
-  overflow: visible;
+  /* Scales with the window height; the chart is redrawn at whatever size this resolves to. */
+  height: clamp(170px, 26vh, 520px);
+  overflow: hidden;
 }
 
 .grid {
-  stroke: var(--border);
+  stroke: var(--vscode-editorWidget-border, var(--vscode-widget-border, var(--border)));
   stroke-width: 1;
-  opacity: 0.65;
+  opacity: 0.6;
+}
+
+.grid.vertical {
+  opacity: 0.3;
 }
 
 .series {
   fill: none;
-  stroke-width: 1.8;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 
@@ -390,18 +401,29 @@ body.compact {
   background: var(--vscode-panel-background, var(--surface));
 }
 
-/* One toolbar row (filters left, latest reading right), then the charts. */
+/* One toolbar row (filters left, latest reading right), then charts that fill the rest of the panel. */
+body.compact {
+  height: 100vh;
+  overflow: hidden;
+}
+
 body.compact main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   column-gap: 24px;
   align-items: center;
   width: 100%;
+  height: 100%;
 }
 
 body.compact main > * {
   grid-column: 1 / -1;
 }
+
+body.compact #notice { grid-row: 2; }
+body.compact #empty { grid-row: 3; }
+body.compact #charts { grid-row: 4; }
 
 body.compact header,
 body.compact .summary,
@@ -413,6 +435,7 @@ body.compact #clear {
 
 body.compact .controls {
   grid-column: 1;
+  grid-row: 1;
   flex-wrap: nowrap;
   align-items: center;
   gap: 12px;
@@ -433,6 +456,7 @@ body.compact select {
 
 body.compact .live {
   grid-column: 2;
+  grid-row: 1;
   justify-content: flex-end;
   padding: 0 0 4px;
 }
@@ -449,7 +473,10 @@ body.compact #notice:empty {
 body.compact #charts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: 0 20px;
+  align-self: stretch;
+  min-height: 0;
 }
 
 body.compact #charts[hidden] {
@@ -457,6 +484,9 @@ body.compact #charts[hidden] {
 }
 
 body.compact .chart-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding: 2px 0 0;
   border-top: 0;
 }
@@ -471,7 +501,9 @@ body.compact .legend {
 }
 
 body.compact svg {
-  height: 130px;
+  flex: 1 1 0;
+  min-height: 60px;
+  height: auto;
 }
 
 @media (max-width: 760px) {
@@ -487,5 +519,39 @@ body.compact svg {
 
   body.compact #charts {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(3, minmax(0, 1fr));
   }
+}
+
+/* Hover crosshair and readout. */
+.hover-guide {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.hover-dot {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.hover-dot.rtt { fill: var(--rtt); }
+.hover-dot.jitter { fill: var(--jitter); }
+.hover-dot.down { fill: var(--down); }
+.hover-dot.up { fill: var(--up); }
+.hover-dot.retrans { fill: var(--retrans); }
+
+.hover-box {
+  fill: var(--vscode-editorHoverWidget-background, var(--surface-raised));
+  stroke: var(--vscode-editorHoverWidget-border, var(--border));
+  pointer-events: none;
+}
+
+.hover-text {
+  fill: var(--vscode-editorHoverWidget-foreground, var(--text));
+  font-size: 11px;
+  pointer-events: none;
 }
