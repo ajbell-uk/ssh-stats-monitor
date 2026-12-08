@@ -88,7 +88,7 @@ To install from a terminal on the remote host instead, download the `.vsix` ther
 
 ```sh
 gh release download --repo ajbell-uk/ssh-stats-monitor --pattern '*.vsix'
-~/.vscode-server/bin/*/bin/code-server --install-extension ./ssh-stats-monitor-*.vsix
+~/.vscode-server/cli/servers/Stable-*/server/bin/code-server --install-extension ./ssh-stats-monitor-*.vsix
 ```
 
 Check that the extension shows up under **SSH: <host>** in the Extensions view, not just under Local.
