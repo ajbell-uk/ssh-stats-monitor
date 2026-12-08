@@ -30,6 +30,7 @@ out/
 *.vsix
 *.tsbuildinfo
 .vscode-test/
+!/.vscodeignore
 !/.github/workflows/ci.yml
 !/.github/workflows/vsix.yml
 !/.projenrc.js

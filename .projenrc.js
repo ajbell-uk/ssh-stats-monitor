@@ -1,4 +1,4 @@
-const { javascript } = require("projen");
+const { javascript, TextFile } = require("projen");
 const { JobPermission } = require("projen/lib/github/workflows-model");
 
 const project = new javascript.NodeProject({
@@ -6,7 +6,7 @@ const project = new javascript.NodeProject({
   defaultReleaseBranch: "main",
   packageManager: javascript.NodePackageManager.NPM,
   projenVersion: "0.105.15",
-  devDeps: ["@types/node@^18.19.0", "@types/vscode@^1.75.0", "typescript@^5.4.0"],
+  devDeps: ["@types/node@^18.19.0", "@types/vscode@^1.75.0", "typescript@^5.4.0", "@vscode/vsce@4.1.1"],
   licensed: false,
   release: false,
   depsUpgrade: false,
@@ -92,8 +92,17 @@ project.addScripts({
   watch: "tsc -watch -p ./",
   test: "npm run compile && node --test",
   build: "projen build",
-  package: "npm run compile && powershell -ExecutionPolicy Bypass -File scripts/package.ps1",
+  package: "npm run compile && vsce package --no-dependencies",
   deploy: "npm run package && powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1",
+});
+
+// Ship only the compiled output, media and manifest files in the .vsix.
+new TextFile(project, ".vscodeignore", {
+  lines: [
+    ".github/**", ".projen/**", ".projenrc.js", ".gitattributes", ".gitignore",
+    "src/**", "test/**", "scripts/**", "tsconfig.json", "*.tsbuildinfo",
+    "node_modules/**", "out/**/*.map", "*.vsix", "package-lock.json",
+  ],
 });
 
 const triggers = { push: {}, pullRequest: {}, workflowDispatch: {} };
@@ -124,7 +133,7 @@ ci.addJob("build", {
 const vsix = project.github.addWorkflow("vsix");
 vsix.on(triggers);
 vsix.addJob("package", {
-  runsOn: ["windows-latest"],
+  runsOn: ["ubuntu-latest"],
   permissions: { contents: JobPermission.READ },
   steps: [
     ...setup,
