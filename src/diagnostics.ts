@@ -66,6 +66,6 @@ export async function collectDiagnostics(
     "Reading the result:",
     "- `ss` not found: install iproute2 in the container.",
     "- No sshd socket in the first list: this process is in a different network namespace from sshd (add --network=host to the dev container).",
-    "- Socket present but SSH_CONNECTION unset: pass it in with remoteEnv. The extension falls back to the busiest SSH socket.",
+    "- Socket present but SSH_CONNECTION unset: the extension falls back to the busiest SSH socket (a guess if several sessions are open).",
   ].join("\n");
 }

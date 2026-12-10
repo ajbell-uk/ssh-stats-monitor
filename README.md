@@ -137,23 +137,24 @@ Add this to `.devcontainer/devcontainer.json`:
   // Share the SSH host's network namespace so sshd's sockets are visible.
   "runArgs": ["--network=host"],
 
-  // ${localEnv:...} is read on the SSH host, which has SSH_CONNECTION.
-  "remoteEnv": { "SSH_CONNECTION": "${localEnv:SSH_CONNECTION}" },
-
-  // Debian/Ubuntu images. Needs root or sudo: many images run as a non-root
-  // user (vscode/node), where plain apt-get fails. Otherwise bake iproute2 into
-  // the image's Dockerfile, which always runs as root. Other distros: install
-  // the package that provides `ss`.
-  "postCreateCommand": "command -v ss >/dev/null || sudo sh -c 'apt-get update && apt-get install -y iproute2'"
+  // Debian/Ubuntu images; other distros: install the package that provides `ss`.
+  // Uses apt-get directly when root, sudo otherwise. If the image has neither
+  // (non-root, no sudo), install iproute2 in the Dockerfile instead.
+  "postCreateCommand": "command -v ss >/dev/null || { if [ \"$(id -u)\" = 0 ]; then apt-get update && apt-get install -y iproute2; else sudo sh -c 'apt-get update && apt-get install -y iproute2'; fi; }"
 }
 ```
 
 Then install the `.vsix` **inside the container**: while attached to it, run **Extensions: Install from VSIX...** and **Developer: Reload Window**. It should appear under **Dev Container** in the Extensions view. The extension lives in the container's own `~/.vscode-server`, so a rebuild removes it. `customizations.vscode.extensions` only accepts Marketplace IDs, so to reinstall automatically add a step that downloads the release `.vsix` and runs the container's `code-server --install-extension`, as in [From GitHub Releases](#from-github-releases).
 
+### Which socket is read
+
+`SSH_CONNECTION` is what lets the extension pick *your* session exactly, and it isn't available in the container. Don't try to forward it with `"remoteEnv": { "SSH_CONNECTION": "${localEnv:SSH_CONNECTION}" }`: in a Remote-SSH to Dev Containers session `${localEnv:...}` is most likely resolved on the VS Code *client*, not the SSH host, so it passes an empty value (this is unverified; check what **SSH Stats: Show Diagnostics** reports for `SSH_CONNECTION`).
+
+Without it the extension falls back to the busiest established SSH socket and says so in the tooltip. That is the right socket when you are the only SSH session on the host and a guess when others are connected. If you can obtain the real value another way, such as writing it into a file on the host and reading it in a container start script, export it as `SSH_CONNECTION` in the container's environment.
+
 Limitations:
 
 - `--network=host` only shares the SSH host's network on a Linux Docker engine; Docker Desktop's VM doesn't behave this way.
-- `${localEnv:SSH_CONNECTION}` is the value from when the VS Code server on the SSH host started. After a reconnect it can be stale, in which case the extension falls back to the busiest SSH socket and says so in the tooltip.
 - If the container uses its own network (the default), there is nothing to read and the status bar stays hidden.
 
 If it still doesn't show anything, follow [Troubleshooting](#troubleshooting).
