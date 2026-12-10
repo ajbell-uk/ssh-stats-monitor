@@ -62,6 +62,9 @@ export class SshMonitor {
   private socketKey?: string;
   private sessionId?: string;
 
+  /** Optional sink for verbose per-poll diagnostics (enabled by `sshStats.debug`). */
+  debug?: (message: string) => void;
+
   constructor(private readonly readSockets = readEstablishedSshSockets) {}
 
   async poll(nowMs: number): Promise<MonitorState> {
@@ -75,7 +78,14 @@ export class SshMonitor {
       return { kind: "error", message: e instanceof Error ? e.message : String(e) };
     }
 
-    const picked = selectSessionSocket(sockets, sessionIdentityFromEnv());
+    const identity = sessionIdentityFromEnv();
+    const picked = selectSessionSocket(sockets, identity);
+    this.debug?.(
+      `poll: ${sockets.length} established socket(s) with local port ssh` +
+        (sockets.length ? ` [${sockets.map((x) => `${x.peerAddr}:${x.peerPort}`).join(", ")}]` : "") +
+        `; SSH_CONNECTION ${identity ? `client=${identity.clientAddr}:${identity.clientPort}` : "unset/unparseable"}` +
+        `; ${picked ? `picked ${picked.socket.peerAddr}:${picked.socket.peerPort} (${picked.exact ? "exact" : "guessed"})` : "no match"}`
+    );
     if (!picked) {
       this.baseline = undefined;
       this.socketKey = undefined;

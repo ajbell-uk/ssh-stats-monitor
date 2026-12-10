@@ -4,6 +4,7 @@ import { MonitorState, Reading, SshMonitor, formatBitrate, formatBytes } from ".
 import { HistoryBackend, HistoryEvent, sampleFromReading } from "./history";
 import { createHistoryStore } from "./historyFactory";
 import { HistoryPanel } from "./historyPanel";
+import { collectDiagnostics } from "./diagnostics";
 
 let timer: NodeJS.Timeout | undefined;
 let output: vscode.OutputChannel | undefined;
@@ -14,6 +15,32 @@ let lastHistoryError: string | undefined;
 let activeSessionId: string | undefined;
 let lastGapKind: "no-socket" | "error" | undefined;
 let historyConfiguration: Promise<void> | undefined;
+let lastStateSignature: string | undefined;
+
+function log(message: string): void {
+  output?.appendLine(`[${new Date().toISOString()}] ${message}`);
+}
+
+/** Logs when what the monitor sees changes, so a silent hidden status bar still leaves a trail. */
+function logStateChange(state: MonitorState): void {
+  const signature =
+    state.kind === "reading"
+      ? `reading:${state.reading.exact}:${state.reading.peer}`
+      : state.kind === "error"
+      ? `error:${state.message}`
+      : state.kind;
+  if (signature === lastStateSignature) {
+    return;
+  }
+  lastStateSignature = signature;
+  if (state.kind === "reading") {
+    log(`monitoring ${state.reading.peer} (${state.reading.exact ? "exact match via SSH_CONNECTION" : "guessed: SSH_CONNECTION unavailable"})`);
+  } else if (state.kind === "error") {
+    log(`cannot read sockets: ${state.message} — run "SSH Stats: Show Diagnostics"`);
+  } else {
+    log('no established SSH socket found — status bar hidden. Run "SSH Stats: Show Diagnostics" for details.');
+  }
+}
 
 export async function activate(context: vscode.ExtensionContext) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 1000);
@@ -41,7 +68,20 @@ export async function activate(context: vscode.ExtensionContext) {
     })
   );
 
+  context.subscriptions.push(
+    vscode.commands.registerCommand("sshStats.showDiagnostics", async () => {
+      output?.show(true);
+      const version = String(context.extension.packageJSON.version ?? "unknown");
+      log("diagnostics:\n" + (await collectDiagnostics(vscode.env.remoteName, version)));
+    })
+  );
+
   const monitor = new SshMonitor();
+  const applyDebug = () => {
+    monitor.debug = cfg("debug", false) ? log : undefined;
+  };
+  applyDebug();
+  log(`activated (remoteName=${vscode.env.remoteName ?? "none"}, SSH_CONNECTION ${process.env.SSH_CONNECTION ? "set" : "unset"})`);
   let inFlight = false;
 
   void configureHistory(context);
@@ -54,6 +94,7 @@ export async function activate(context: vscode.ExtensionContext) {
     try {
       const sampledAt = Date.now();
       latest = await monitor.poll(sampledAt);
+      logStateChange(latest);
       render(item, latest);
       recordHistory(latest, sampledAt);
     } finally {
@@ -72,6 +113,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("sshStats")) {
+        applyDebug();
         schedule();
         void configureHistory(context);
         void tick();

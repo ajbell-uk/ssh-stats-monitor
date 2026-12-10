@@ -49,6 +49,7 @@ project.addFields({
   contributes: {
     commands: [
       { command: "sshStats.showDetails", title: "SSH Stats: Show Connection Details" },
+      { command: "sshStats.showDiagnostics", title: "SSH Stats: Show Diagnostics" },
       { command: "sshStats.showHistory", title: "SSH Stats: Show History" },
       { command: "sshStats.showPanel", title: "SSH Stats: Show Live Metrics Panel" },
     ],
@@ -84,6 +85,10 @@ project.addFields({
         "sshStats.showSpeed": {
           type: "boolean", default: true,
           description: "Show up/down throughput of the SSH tunnel in the status bar.",
+        },
+        "sshStats.debug": {
+          type: "boolean", default: false,
+          description: "Log every poll to the SSH Stats output channel: sockets found, whether SSH_CONNECTION matched, and which socket was picked. Includes peer addresses.",
         },
         "sshStats.history.enabled": {
           type: "boolean", default: true,
