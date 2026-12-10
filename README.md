@@ -140,8 +140,11 @@ Add this to `.devcontainer/devcontainer.json`:
   // ${localEnv:...} is read on the SSH host, which has SSH_CONNECTION.
   "remoteEnv": { "SSH_CONNECTION": "${localEnv:SSH_CONNECTION}" },
 
-  // Debian/Ubuntu images; other distros: install the package that provides `ss`.
-  "postCreateCommand": "command -v ss >/dev/null || (apt-get update && apt-get install -y iproute2)"
+  // Debian/Ubuntu images. Needs root or sudo: many images run as a non-root
+  // user (vscode/node), where plain apt-get fails. Otherwise bake iproute2 into
+  // the image's Dockerfile, which always runs as root. Other distros: install
+  // the package that provides `ss`.
+  "postCreateCommand": "command -v ss >/dev/null || sudo sh -c 'apt-get update && apt-get install -y iproute2'"
 }
 ```
 

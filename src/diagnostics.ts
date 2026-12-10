@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "fs";
 import { hostname } from "os";
 import { sessionIdentityFromEnv } from "./socketStats";
 
-function run(cmd: string, args: string[]): Promise<string> {
+export type CommandRunner = (cmd: string, args: string[]) => Promise<string>;
+
+const run: CommandRunner = (cmd, args) => {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: 4000 }, (err, stdout, stderr) => {
       if (err) {
@@ -14,9 +16,9 @@ function run(cmd: string, args: string[]): Promise<string> {
       resolve((stdout || stderr).trim());
     });
   });
-}
+};
 
-function containerHint(): string {
+export function containerHint(): string {
   const hints: string[] = [];
   if (existsSync("/.dockerenv")) hints.push("/.dockerenv present");
   try {
@@ -34,8 +36,14 @@ function containerHint(): string {
  * pasted into a bug report. Addresses are included on purpose — they are what the
  * matching is done on — so review it before sharing publicly.
  */
-export async function collectDiagnostics(remoteName: string | undefined, version: string): Promise<string> {
-  const identity = sessionIdentityFromEnv();
+export async function collectDiagnostics(
+  remoteName: string | undefined,
+  version: string,
+  exec: CommandRunner = run,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string> {
+  const run = exec;
+  const identity = sessionIdentityFromEnv(env);
   const established = await run("ss", ["-tn", "state", "established"]);
   const sshOnly = await run("ss", ["-tin", "state", "established", "( sport = :ssh )"]);
 
@@ -45,8 +53,8 @@ export async function collectDiagnostics(remoteName: string | undefined, version
     `platform              : ${process.platform}, node ${process.version}`,
     `hostname              : ${hostname()}`,
     `container hints       : ${containerHint()}`,
-    `SSH_CONNECTION        : ${process.env.SSH_CONNECTION ?? "(unset)"}${identity ? "" : "  <- not usable for exact matching"}`,
-    `SSH_CLIENT / SSH_TTY  : ${process.env.SSH_CLIENT ?? "(unset)"} / ${process.env.SSH_TTY ?? "(unset)"}`,
+    `SSH_CONNECTION        : ${env.SSH_CONNECTION ?? "(unset)"}${identity ? "" : "  <- not usable for exact matching"}`,
+    `SSH_CLIENT / SSH_TTY  : ${env.SSH_CLIENT ?? "(unset)"} / ${env.SSH_TTY ?? "(unset)"}`,
     `ss version            : ${(await run("ss", ["-V"])).split("\n")[0]}`,
     "",
     "$ ss -tn state established   (all established TCP sockets this process can see)",
