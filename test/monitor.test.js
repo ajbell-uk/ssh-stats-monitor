@@ -53,3 +53,15 @@ test("missing counters, resets and reconnects do not create rates or false spike
   assert.notEqual(reconnected.sessionId, first.sessionId);
   assert.equal(reconnected.hasRates, false);
 });
+
+test("debug hook reports sockets found and how the session socket was picked", async () => {
+  const socket = { localAddr: "localhost", localPort: 22, peerAddr: "example", peerPort: 123, bytesSent: 1 };
+  const monitor = new SshMonitor(async () => [socket]);
+  const lines = [];
+  monitor.debug = (m) => lines.push(m);
+  await monitor.poll(1000);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /1 established socket\(s\)/);
+  assert.match(lines[0], /example:123/);
+  assert.match(lines[0], /picked example:123/);
+});

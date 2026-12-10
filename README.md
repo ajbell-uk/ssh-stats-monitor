@@ -54,6 +54,7 @@ If `SSH_CONNECTION` is absent it falls back to the busiest established SSH socke
 | `sshStats.lossWarnPct` | `0.5` | Yellow above this retransmission rate |
 | `sshStats.lossCritPct` | `2` | Red above this retransmission rate |
 | `sshStats.showSpeed` | `true` | Show up/down in the status bar |
+| `sshStats.debug` | `false` | Log every poll to the **SSH Stats** output channel (see [Troubleshooting](#troubleshooting)) |
 | `sshStats.history.enabled` | `true` | Record metrics locally and enable the history panel |
 | `sshStats.history.retentionHours` | `24` | Retain full-resolution samples up to this age |
 | `sshStats.history.maxSamples` | `100000` | Maximum retained full-resolution samples |
@@ -120,6 +121,51 @@ Then run **Developer: Reload Window** in the Remote-SSH window.
 `code --remote ssh-remote+<host> --install-extension` reports success but installs into your **local** extension directory, which does nothing for a workspace-kind extension. The remote's own `code-server` CLI is what writes to `~/.vscode-server/extensions` — that is what [`scripts/deploy.ps1`](scripts/deploy.ps1) drives.
 
 `npm run vsix` compiles and builds the `.vsix` into `dist/vsix/` with [`vsce`](https://github.com/microsoft/vscode-vsce) (`vsce package --no-dependencies`), so it works on any OS. The files that go into the package are listed in `.vscodeignore`.
+
+## Dev Containers over Remote-SSH
+
+A dev container opened from a Remote-SSH window is a *different environment* from the SSH host. The extension runs inside the container, and out of the box it can't see the SSH session:
+
+- the container has its own network namespace, so the host's `sshd` sockets aren't visible to `ss`;
+- `SSH_CONNECTION` isn't inherited, because container processes aren't children of the `sshd` shell;
+- slim images often lack `ss` (iproute2).
+
+Add this to `.devcontainer/devcontainer.json`:
+
+```jsonc
+{
+  // Share the SSH host's network namespace so sshd's sockets are visible.
+  "runArgs": ["--network=host"],
+
+  // ${localEnv:...} is read on the SSH host, which has SSH_CONNECTION.
+  "remoteEnv": { "SSH_CONNECTION": "${localEnv:SSH_CONNECTION}" },
+
+  // Debian/Ubuntu images; other distros: install the package that provides `ss`.
+  "postCreateCommand": "command -v ss >/dev/null || (apt-get update && apt-get install -y iproute2)"
+}
+```
+
+Then install the `.vsix` **inside the container**: while attached to it, run **Extensions: Install from VSIX...** and **Developer: Reload Window**. It should appear under **Dev Container** in the Extensions view. The extension lives in the container's own `~/.vscode-server`, so a rebuild removes it. `customizations.vscode.extensions` only accepts Marketplace IDs, so to reinstall automatically add a step that downloads the release `.vsix` and runs the container's `code-server --install-extension`, as in [From GitHub Releases](#from-github-releases).
+
+Limitations:
+
+- `--network=host` only shares the SSH host's network on a Linux Docker engine; Docker Desktop's VM doesn't behave this way.
+- `${localEnv:SSH_CONNECTION}` is the value from when the VS Code server on the SSH host started. After a reconnect it can be stale, in which case the extension falls back to the busiest SSH socket and says so in the tooltip.
+- If the container uses its own network (the default), there is nothing to read and the status bar stays hidden.
+
+If it still doesn't show anything, follow [Troubleshooting](#troubleshooting).
+
+## Troubleshooting
+
+When there is no SSH socket to read, the status bar item **hides itself**, so a misconfiguration looks like nothing happening. To see why:
+
+1. Run **SSH Stats: Show Diagnostics** from the Command Palette. It prints, to the **SSH Stats** output channel, the window's `remoteName` (`ssh-remote` on a host, `dev-container` in a container), whether `SSH_CONNECTION` is set, whether `ss` exists, every established TCP socket the extension can see, and exactly what its own `ss` query returns, with a short guide to reading the result.
+2. Open **View → Output** and choose **SSH Stats** in the dropdown. The extension always logs when it activates and whenever its state changes (monitoring a socket, no socket found, `ss` failing).
+3. For a per-poll trace, set `"sshStats.debug": true`. Each poll logs how many SSH sockets were found, whether `SSH_CONNECTION` matched, and which socket was picked (`exact` or `guessed`). Turn it off afterwards; it writes a line per poll.
+
+The diagnostics and debug output include peer IP addresses and ports (they are what sockets are matched on), so review them before pasting into a public issue.
+
+To check by hand, run `ss -tin state established '( sport = :ssh )'` in a terminal in the same window. If that prints nothing, the extension has nothing to read either.
 
 ## Development
 
